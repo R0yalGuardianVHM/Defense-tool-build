@@ -1,0 +1,6 @@
+{
+  "name": "Citadel Ward",
+  "description": "Evony: The King's Return defense planner for troop layering (T1–T16), wall general and assistant pairings, ascension stars, covenants, flat refines, buffs, debuffs, and meta recommendations.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
