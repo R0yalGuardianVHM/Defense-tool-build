@@ -35,7 +35,6 @@ export function DefenseStylePicker({
 
   return (
     <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-6">
-      {/* Keep Level Header Bar */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-5 border-b border-[#252b36]">
         <div className="space-y-1 max-w-2xl">
           <h2 className="font-display text-xl font-bold text-[#f2f5f9]">
@@ -73,7 +72,6 @@ export function DefenseStylePicker({
         </div>
       </div>
 
-      {/* Category Filter Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-[#11151b] border border-[#252b36] rounded-md">
           {(['All', 'T1 Traps', 'High-Tier Walls', 'Lean / Ghost'] as CategoryFilter[]).map(
@@ -99,7 +97,6 @@ export function DefenseStylePicker({
         </span>
       </div>
 
-      {/* All Viable Defense Style Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {styles.map((style) => {
           const isSelected = style.id === archetype;
@@ -162,8 +159,8 @@ export function DefenseStylePicker({
         })}
       </div>
 
-      {/* Active Style Blueprint Detail Strip */}
-      <div className="p-4 rounded-md bg-[#11151b] border border-[#252b36] grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+      {/* Note: primarySources remains stored in src/data/metaTargets.ts for reference */}
+      <div className="p-4 rounded-md bg-[#11151b] border border-[#252b36] grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
         <div className="space-y-1">
           <div className="text-[#788396]">Selected Strategy Requirement</div>
           <div className="text-[#e8ecf2] leading-relaxed">{selected.keyRequirement}</div>
@@ -172,12 +169,6 @@ export function DefenseStylePicker({
           <div className="text-[#788396]">Top Meta Wall Pairings</div>
           <div className="text-[#c9a24b] leading-relaxed">
             {selected.recommendedPairings.join(' · ')}
-          </div>
-        </div>
-        <div className="space-y-1">
-          <div className="text-[#788396]">Sources Behind This Blueprint</div>
-          <div className="text-[#9aa5b6] leading-relaxed">
-            {selected.primarySources.join(' · ')}
           </div>
         </div>
       </div>
