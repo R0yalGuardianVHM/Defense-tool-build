@@ -238,12 +238,17 @@ export function TroopsView({
   const [pasteDefaultType, setPasteDefaultType] = useState<TroopType>('mounted');
   const [pasteText, setPasteText] = useState<string>('');
 
-  const targets = getMetaTroopTargets(profile.keepLevel, profile.archetype);
+  const targets = getMetaTroopTargets(
+    profile.keepLevel,
+    profile.archetype,
+    profile.threatLevel
+  );
   const summary = computeTroopSummary(
     profile.troops,
     profile.keepLevel,
     profile.archetype,
-    profile.ghosting
+    profile.ghosting,
+    profile.threatLevel
   );
   const visibleTiers = showLocked
     ? TROOP_TIERS
@@ -258,7 +263,9 @@ export function TroopsView({
   );
 
   const handleApplyAllMetaTargets = () => {
-    onReplaceTroops(getMetaTroopTargets(profile.keepLevel, profile.archetype));
+    onReplaceTroops(
+      getMetaTroopTargets(profile.keepLevel, profile.archetype, profile.threatLevel)
+    );
   };
 
   const handleApplyBulk = () => {
@@ -594,7 +601,7 @@ export function TroopsView({
                 </span>
                 <span
                   className={
-                    summary.highTierMountedCount > 1_250_000
+                    summary.highTierMountedCount > 1_500_000
                       ? 'text-[#e56868]'
                       : 'text-[#9aa5b6]'
                   }
