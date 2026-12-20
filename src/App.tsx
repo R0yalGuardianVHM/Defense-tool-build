@@ -38,6 +38,7 @@ import {
   KeepProfile,
   NavView,
   Recommendation,
+  ThreatLevel,
   TroopMatrix,
   TroopStatSet,
   TroopTier,
@@ -52,9 +53,10 @@ import { TroopsView } from './components/TroopsView';
 import { BuffsView } from './components/BuffsView';
 import { RecommendationsView } from './components/RecommendationsView';
 
-const LEGACY_PROFILES_KEY = 'citadel_ward_profiles_v1';
-const STORAGE_PROFILES_KEY = 'citadel_ward_profiles_v2';
-const STORAGE_ACTIVE_ID_KEY = 'citadel_ward_active_id_v2';
+const LEGACY_V1_KEY = 'citadel_ward_profiles_v1';
+const LEGACY_V2_KEY = 'citadel_ward_profiles_v2';
+const STORAGE_PROFILES_KEY = 'citadel_ward_profiles_v3';
+const STORAGE_ACTIVE_ID_KEY = 'citadel_ward_active_id_v3';
 
 const VIEW_LABELS: Record<NavView, string> = {
   overview: 'Overview',
@@ -76,6 +78,13 @@ function sanitizeProfile(raw: unknown, fallbackIndex = 0): KeepProfile | null {
 
   const archetype: DefenseArchetype =
     p.archetype && p.archetype in ARCHETYPE_INFO ? p.archetype : fallback.archetype;
+
+  const threatLevel: ThreatLevel =
+    p.threatLevel === 'solos' ||
+    p.threatLevel === 'mid_rallies' ||
+    p.threatLevel === 'whale_rallies'
+      ? p.threatLevel
+      : fallback.threatLevel;
 
   const keepLevel =
     typeof p.keepLevel === 'number' && Number.isFinite(p.keepLevel)
@@ -130,6 +139,7 @@ function sanitizeProfile(raw: unknown, fallbackIndex = 0): KeepProfile | null {
     name: typeof p.name === 'string' && p.name ? p.name : fallback.name,
     keepLevel,
     archetype,
+    threatLevel,
     updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
     mainGeneral: normalizeGeneral(p.mainGeneral, fallback.mainGeneral),
     assistantGeneral: normalizeGeneral(p.assistantGeneral, fallback.assistantGeneral),
@@ -164,9 +174,9 @@ function sanitizeProfile(raw: unknown, fallbackIndex = 0): KeepProfile | null {
 
 function loadInitialProfiles(): KeepProfile[] {
   try {
-    const rawV2 = localStorage.getItem(STORAGE_PROFILES_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2);
+    const rawV3 = localStorage.getItem(STORAGE_PROFILES_KEY);
+    if (rawV3) {
+      const parsed = JSON.parse(rawV3);
       if (Array.isArray(parsed)) {
         const cleaned = parsed
           .map((item, idx) => sanitizeProfile(item, idx))
@@ -175,17 +185,17 @@ function loadInitialProfiles(): KeepProfile[] {
       }
     }
 
-    // Carry over any custom user profiles from v1 alongside all new starter presets
     const presets = cloneProfiles();
-    const rawV1 = localStorage.getItem(LEGACY_PROFILES_KEY);
-    if (rawV1) {
-      const parsedV1 = JSON.parse(rawV1);
-      if (Array.isArray(parsedV1)) {
-        const customFromV1 = parsedV1
+    for (const oldKey of [LEGACY_V2_KEY, LEGACY_V1_KEY]) {
+      const rawOld = localStorage.getItem(oldKey);
+      if (!rawOld) continue;
+      const parsedOld = JSON.parse(rawOld);
+      if (Array.isArray(parsedOld)) {
+        const customOld = parsedOld
           .filter((item) => item && typeof item.id === 'string' && !item.id.startsWith('preset-'))
           .map((item, idx) => sanitizeProfile(item, idx))
           .filter((item): item is KeepProfile => item !== null);
-        return [...customFromV1, ...presets];
+        if (customOld.length > 0) return [...customOld, ...presets];
       }
     }
     return presets;
@@ -221,7 +231,8 @@ class AppErrorBoundary extends Component<
               onClick={() => {
                 localStorage.removeItem(STORAGE_PROFILES_KEY);
                 localStorage.removeItem(STORAGE_ACTIVE_ID_KEY);
-                localStorage.removeItem(LEGACY_PROFILES_KEY);
+                localStorage.removeItem(LEGACY_V2_KEY);
+                localStorage.removeItem(LEGACY_V1_KEY);
                 window.location.reload();
               }}
               className="px-4 py-2 rounded-md bg-[#c9a24b] text-[#0c0e12] text-xs font-semibold"
@@ -314,6 +325,10 @@ function CitadelWardApp() {
     }));
   };
 
+  const handleChangeThreatLevel = (threatLevel: ThreatLevel) => {
+    updateActive((p) => ({ ...p, threatLevel }));
+  };
+
   const handleUpdateMainGeneral = (next: GeneralSlotConfig) => {
     updateActive((p) => ({ ...p, mainGeneral: next }));
   };
@@ -378,7 +393,7 @@ function CitadelWardApp() {
   const handleApplyMetaBuffs = () => {
     updateActive((p) => ({
       ...p,
-      buffs: getMetaBuffTargets(p.keepLevel, p.archetype),
+      buffs: getMetaBuffTargets(p.keepLevel, p.archetype, p.threatLevel),
     }));
     showToast(`Applied K${activeProfile.keepLevel} benchmark buffs.`);
   };
@@ -413,7 +428,11 @@ function CitadelWardApp() {
     }
 
     if (rec.actionType === 'apply_all_layers') {
-      const targets = getMetaTroopTargets(activeProfile.keepLevel, activeProfile.archetype);
+      const targets = getMetaTroopTargets(
+        activeProfile.keepLevel,
+        activeProfile.archetype,
+        activeProfile.threatLevel
+      );
       updateActive((p) => {
         const next: TroopMatrix = {
           ground: { ...p.troops.ground },
@@ -425,13 +444,13 @@ function CitadelWardApp() {
           (Object.keys(targets[type]) as unknown as TroopTier[]).forEach((tierKey) => {
             const tier = Number(tierKey) as TroopTier;
             if ((next[type][tier] || 0) === 0 && targets[type][tier] > 0) {
-              next[type][tier] = Math.min(targets[type][tier], 100_000);
+              next[type][tier] = Math.min(targets[type][tier], 250_000);
             }
           });
         });
         return { ...p, troops: next };
       });
-      showToast('Filled missing troop layers with 100K buffers.');
+      showToast('Filled missing troop layers with buffer troops.');
       return;
     }
 
@@ -620,6 +639,7 @@ function CitadelWardApp() {
               recommendations={recommendations}
               onChangeKeepLevel={handleChangeKeepLevel}
               onChangeArchetype={handleChangeArchetype}
+              onChangeThreatLevel={handleChangeThreatLevel}
               onNavigate={setActiveView}
               onApplyRecommendation={handleApplyRecommendation}
             />
@@ -631,6 +651,7 @@ function CitadelWardApp() {
               recommendations={recommendations}
               onChangeKeepLevel={handleChangeKeepLevel}
               onChangeArchetype={handleChangeArchetype}
+              onChangeThreatLevel={handleChangeThreatLevel}
               onReplaceTroops={handleReplaceTroops}
               onUpdateTroop={handleUpdateTroop}
               onUpdateBuff={handleUpdateBuff}
