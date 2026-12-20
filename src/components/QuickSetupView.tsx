@@ -20,6 +20,7 @@ import {
   NavView,
   Recommendation,
   SubGearTier,
+  ThreatLevel,
   TroopMatrix,
   TroopStatSet,
   TroopTier,
@@ -39,6 +40,7 @@ interface QuickSetupViewProps {
   recommendations: Recommendation[];
   onChangeKeepLevel: (level: number) => void;
   onChangeArchetype: (archetype: DefenseArchetype) => void;
+  onChangeThreatLevel: (level: ThreatLevel) => void;
   onReplaceTroops: (matrix: TroopMatrix) => void;
   onUpdateTroop: (type: TroopType, tier: TroopTier, count: number) => void;
   onUpdateBuff: (
@@ -122,6 +124,7 @@ export function QuickSetupView({
   recommendations,
   onChangeKeepLevel,
   onChangeArchetype,
+  onChangeThreatLevel,
   onReplaceTroops,
   onUpdateTroop,
   onUpdateBuff,
@@ -135,12 +138,17 @@ export function QuickSetupView({
   const [showFullDebuffs, setShowFullDebuffs] = useState(false);
 
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
-  const targets = getMetaTroopTargets(profile.keepLevel, profile.archetype);
+  const targets = getMetaTroopTargets(
+    profile.keepLevel,
+    profile.archetype,
+    profile.threatLevel
+  );
   const summary = computeTroopSummary(
     profile.troops,
     profile.keepLevel,
     profile.archetype,
-    profile.ghosting
+    profile.ghosting,
+    profile.threatLevel
   );
   const highTiers = ([11, 12, 13, 14, 15, 16, 17] as TroopTier[]).filter((t) => t <= maxTier);
 
@@ -203,9 +211,15 @@ export function QuickSetupView({
       <DefenseStylePicker
         keepLevel={profile.keepLevel}
         archetype={profile.archetype}
+        threatLevel={profile.threatLevel ?? 'mid_rallies'}
         onChangeKeepLevel={onChangeKeepLevel}
         onChangeArchetype={onChangeArchetype}
-        onApplyStyleTargets={() => onReplaceTroops(getMetaTroopTargets(profile.keepLevel, profile.archetype))}
+        onChangeThreatLevel={onChangeThreatLevel}
+        onApplyStyleTargets={() =>
+          onReplaceTroops(
+            getMetaTroopTargets(profile.keepLevel, profile.archetype, profile.threatLevel)
+          )
+        }
       />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
