@@ -9,6 +9,7 @@ import {
   getMaxUnlockedTier,
   getMetaBuffTargets,
   getMetaTroopTargets,
+  SUB_GEAR_OPTIONS,
   TROOP_META,
   TROOP_POWER_BY_TIER,
   TROOP_TIERS,
@@ -70,7 +71,6 @@ export function getEffectiveCovenantTier(config: GeneralSlotConfig, general: Gen
     return Math.max(0, Math.min(6, config.covenantTierOverride));
   }
   const owned = config.covenantPartnersOwned.length;
-  // In Evony, 3 partners scale up to 6 covenant tiers depending on partner upgrades
   if (owned >= 3) return 6;
   if (owned === 2) return 4;
   if (owned === 1) return 2;
@@ -204,7 +204,6 @@ export function computeGeneralContributions(
   const mainStats: StatBundle = {};
   const assistantStats: StatBundle = {};
 
-  // Main General: Main Skill + Ascension + Specialties + Covenant + Skill Books
   addStats(mainStats, main.mainSkillStats);
   main.ascension.forEach((a) => {
     if (a.star <= mainConfig.ascendedStars) {
@@ -232,8 +231,6 @@ export function computeGeneralContributions(
     }
   });
 
-  // Assistant General: Main Skill (if compatible) + Specialties + Skill Books ONLY
-  // In Evony, Assistant Ascension Stars, Equipment, Refines, and Covenants do NOT apply!
   const pairingBlocked =
     main.id === assistant.id ||
     main.incompatibleWith?.includes(assistant.id) ||
@@ -284,12 +281,14 @@ export interface TroopSummary {
   layerCoveragePct: number;
   totalUnlockedSlots: number;
   filledUnlockedSlots: number;
+  ghostCapacity: number;
 }
 
 export function computeTroopSummary(
   troops: TroopMatrix,
   keepLevel: number,
-  archetype: KeepProfile['archetype']
+  archetype: KeepProfile['archetype'],
+  ghosting?: KeepProfile['ghosting']
 ): TroopSummary {
   const maxTier = getMaxUnlockedTier(keepLevel);
   const targets = getMetaTroopTargets(keepLevel, archetype);
@@ -334,10 +333,15 @@ export function computeTroopSummary(
     byType[type].sharePct = totalCount > 0 ? (byType[type].count / totalCount) * 100 : 0;
   }
 
-  const highTierMountedCount = ([12, 13, 14, 15, 16] as TroopTier[]).reduce(
+  const highTierMountedCount = ([12, 13, 14, 15, 16, 17] as TroopTier[]).reduce(
     (sum, tier) => sum + (troops.mounted[tier] || 0),
     0
   );
+
+  const ghostCapacity =
+    ghosting && ghosting.marchSize > 0 && ghosting.marchSlots > 0
+      ? ghosting.marchSize * ghosting.marchSlots
+      : 16_800_000;
 
   return {
     totalCount,
@@ -352,6 +356,7 @@ export function computeTroopSummary(
       totalUnlockedSlots > 0 ? Math.round((filledUnlockedSlots / totalUnlockedSlots) * 100) : 0,
     totalUnlockedSlots,
     filledUnlockedSlots,
+    ghostCapacity,
   };
 }
 
@@ -373,42 +378,52 @@ export function computeMatchups(
   const targets = getMetaBuffTargets(profile.keepLevel, profile.archetype);
   const b = profile.buffs;
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
+  const genEval = computeGeneralContributions(profile.mainGeneral, profile.assistantGeneral);
+  const gs = genEval.totalStats;
+
+  const effInCityRngAtk = Math.max(b.inCity.ranged.atk, gs.rangedAtk ?? 0);
+  const effInCitySgeAtk = Math.max(b.inCity.siege.atk, gs.siegeAtk ?? 0);
+  const effDebuffRngAtk = Math.max(b.enemyDebuff.ranged.atk, gs.enemyRangedAtk ?? 0);
+  const effDebuffGrdAtk = Math.max(b.enemyDebuff.ground.atk, gs.enemyGroundAtk ?? 0);
+  const effDebuffMntAtk = Math.max(b.enemyDebuff.mounted.atk, gs.enemyMountedAtk ?? 0);
+  const effDebuffSgeAtk = Math.max(b.enemyDebuff.siege.atk, gs.enemySiegeAtk ?? 0);
 
   const clamp = (n: number) => Math.max(10, Math.min(98, Math.round(n)));
   const toStatus = (score: number): MatchupRating['status'] =>
     score >= 76 ? 'Strong' : score >= 56 ? 'Moderate' : score >= 36 ? 'Vulnerable' : 'Critical';
 
-  // 1. Incoming Ranged Attack (checks enemy Ranged Atk debuff, Mounted T1 wall + flat HP, high-tier cav exposure, Ground layers)
-  const rngDebuffRatio = b.enemyDebuff.ranged.atk / Math.max(1, targets.enemyDebuff.ranged.atk);
+  const rngDebuffRatio = effDebuffRngAtk / Math.max(1, targets.enemyDebuff.ranged.atk);
   const flatMntHpRatio = b.flatRefines.mounted.hp / Math.max(1, targets.flatRefines.mounted.hp || 4000);
   const t1MntPenalty = summary.t1MountedCount < 100_000_000 && profile.archetype === 't1_mounted_trap' ? -18 : 0;
+  const highCavSafeLimit = Math.max(1_200_000, Math.round(profile.ghosting.marchSize * 0.45));
   const highCavPenalty =
-    profile.archetype === 't1_mounted_trap' && summary.highTierMountedCount > 1_200_000 ? -20 : 0;
+    profile.archetype === 't1_mounted_trap' && summary.highTierMountedCount > highCavSafeLimit ? -20 : 0;
+  const rngRangeBonus = (gs.rangedRange ?? 0) > 0 ? 5 : -6;
   const rangedIncomingScore = clamp(
-    45 + rngDebuffRatio * 28 + Math.min(1.2, flatMntHpRatio) * 20 + t1MntPenalty + highCavPenalty
+    42 + rngDebuffRatio * 28 + Math.min(1.2, flatMntHpRatio) * 20 + t1MntPenalty + highCavPenalty + rngRangeBonus
   );
 
-  // 2. Incoming Ground Attack (checks enemy Ground Atk debuff, Ranged & Mounted Atk buffs, T1 mounted wall)
-  const grdDebuffRatio = b.enemyDebuff.ground.atk / Math.max(1, targets.enemyDebuff.ground.atk);
-  const rngAtkRatio = b.inCity.ranged.atk / Math.max(1, targets.inCity.ranged.atk);
+  const grdDebuffRatio = effDebuffGrdAtk / Math.max(1, targets.enemyDebuff.ground.atk);
+  const rngAtkRatio = effInCityRngAtk / Math.max(1, targets.inCity.ranged.atk);
   const groundIncomingScore = clamp(
     35 + grdDebuffRatio * 30 + Math.min(1.2, rngAtkRatio) * 25 + (summary.t1MountedCount > 120_000_000 ? 10 : -8)
   );
 
-  // 3. Incoming Mounted Attack (checks enemy Mounted Atk debuff, Ranged/Ground depth, T1-T10 layers)
-  const mntDebuffRatio = b.enemyDebuff.mounted.atk / Math.max(1, targets.enemyDebuff.mounted.atk);
+  const mntDebuffRatio = effDebuffMntAtk / Math.max(1, targets.enemyDebuff.mounted.atk);
   const layerRatio = summary.layerCoveragePct / 100;
   const mountedIncomingScore = clamp(32 + mntDebuffRatio * 32 + layerRatio * 28);
 
-  // 4. Incoming Siege Bomb (checks enemy Siege Atk debuff, own Siege Atk & T11+ Siege volume)
-  const sgeDebuffRatio = b.enemyDebuff.siege.atk / Math.max(1, targets.enemyDebuff.siege.atk);
-  const ownSgeAtkRatio = b.inCity.siege.atk / Math.max(1, targets.inCity.siege.atk);
-  const highSiege = ([11, 12, 13, 14, 15, 16] as TroopTier[])
+  const sgeDebuffRatio = effDebuffSgeAtk / Math.max(1, targets.enemyDebuff.siege.atk);
+  const ownSgeAtkRatio = effInCitySgeAtk / Math.max(1, targets.inCity.siege.atk);
+  const highSiege = ([11, 12, 13, 14, 15, 16, 17] as TroopTier[])
     .filter((t) => t <= maxTier)
     .reduce((acc, t) => acc + (profile.troops.siege[t] || 0), 0);
-  const siegeBonus = highSiege >= 3_500_000 ? 14 : highSiege >= 2_000_000 ? 6 : -10;
+  const siegeBonus =
+    (highSiege >= 3_500_000 ? 12 : highSiege >= 2_000_000 ? 5 : -10) +
+    ((gs.siegeRange ?? 0) > 0 ? 4 : 0) +
+    (profile.equipment.hasSiegeRangeCivPiece ? 5 : 0);
   const siegeIncomingScore = clamp(
-    30 + sgeDebuffRatio * 30 + Math.min(1.2, ownSgeAtkRatio) * 26 + siegeBonus
+    28 + sgeDebuffRatio * 30 + Math.min(1.2, ownSgeAtkRatio) * 26 + siegeBonus
   );
 
   return [
@@ -421,7 +436,7 @@ export function computeMatchups(
         highCavPenalty < 0
           ? `Over-exposed high-tier Mounted (${formatCompact(summary.highTierMountedCount)}) risks negative power trade.`
           : rngDebuffRatio < 0.8
-          ? `Enemy Ranged Atk debuff (-${b.enemyDebuff.ranged.atk}%) is below target (-${targets.enemyDebuff.ranged.atk}%).`
+          ? `Enemy Ranged Atk debuff (-${effDebuffRngAtk}%) is below target (-${targets.enemyDebuff.ranged.atk}%).`
           : `Ranged debuff and Mounted HP wall hold strong against incoming archer marches.`,
     },
     {
@@ -431,7 +446,7 @@ export function computeMatchups(
       score: groundIncomingScore,
       reason:
         grdDebuffRatio < 0.8
-          ? `Raise enemy Ground Atk debuff from -${b.enemyDebuff.ground.atk}% toward -${targets.enemyDebuff.ground.atk}%.`
+          ? `Raise enemy Ground Atk debuff from -${effDebuffGrdAtk}% toward -${targets.enemyDebuff.ground.atk}%.`
           : `Your Mounted buffer and Ranged counter-fire punish heavy infantry rallies.`,
     },
     {
@@ -453,8 +468,8 @@ export function computeMatchups(
         highSiege < 2_500_000
           ? `Thin T11–T${maxTier} Siege count (${formatCompact(highSiege)}) leaves you vulnerable to long-range siege hits.`
           : sgeDebuffRatio < 0.8
-          ? `Boost enemy Siege Atk debuff from -${b.enemyDebuff.siege.atk}% toward -${targets.enemyDebuff.siege.atk}%.`
-          : `Strong Siege depth and debuffs neutralize incoming artillery waves.`,
+          ? `Boost enemy Siege Atk debuff from -${effDebuffSgeAtk}% toward -${targets.enemyDebuff.siege.atk}%.`
+          : `Strong Siege depth, range bonuses, and debuffs neutralize incoming artillery waves.`,
     },
   ];
 }
@@ -465,7 +480,12 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
   const assistant = getGeneralById(profile.assistantGeneral.generalId);
   const archMeta = ARCHETYPE_INFO[profile.archetype];
   const genEval = computeGeneralContributions(profile.mainGeneral, profile.assistantGeneral);
-  const summary = computeTroopSummary(profile.troops, profile.keepLevel, profile.archetype);
+  const summary = computeTroopSummary(
+    profile.troops,
+    profile.keepLevel,
+    profile.archetype,
+    profile.ghosting
+  );
   const troopTargets = getMetaTroopTargets(profile.keepLevel, profile.archetype);
   const buffTargets = getMetaBuffTargets(profile.keepLevel, profile.archetype);
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
@@ -478,7 +498,6 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
   const isRangedWall = profile.archetype === 'ranged_kill_wall';
   const isGroundWall = profile.archetype === 'ground_heavy_keep';
 
-  // --- 0. KEEP LEVEL VS STYLE FIT ---
   if (profile.keepLevel < archMeta.recommendedKeepMin) {
     recs.push({
       id: 'style-keep-low',
@@ -487,7 +506,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       title: `${archMeta.shortName} typically starts at K${archMeta.recommendedKeepMin}+`,
       summary: `Your keep is K${profile.keepLevel}, below the recommended ${archMeta.keepRangeLabel} range for ${archMeta.name}.`,
       detail: isSiegeWall
-        ? 'Siege Defense requires K38–K45+ buffs, +15% Siege Range Civ gear, and heavy sub-city debuffs. Consider Ghost-Ready Lean Keep or T1 Mounted Trap until K38+.'
+        ? 'Siege Defense requires K38–K50 buffs, +15% Siege Range Civ gear, and heavy sub-city debuffs (Parthian/Apollo). Consider Ghost-Ready Lean Keep or T1 Mounted Trap until K38+.'
         : `Building this style early stretches resources thin. Compare options inside the Keep Level & Defense Style picker for a smoother climb.`,
       metricLabel: 'Keep Range',
       currentValue: `K${profile.keepLevel}`,
@@ -496,20 +515,23 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  // --- 0B. GHOST-READY LEAN KEEP SPECIALIZED CHECKS ---
   if (isGhosting) {
-    if (summary.totalCount > 25_000_000) {
+    if (summary.totalCount > summary.ghostCapacity) {
       recs.push({
         id: 'ghost-too-big',
         severity: 'critical',
         category: 'Troops',
-        title: 'Avoid the "too big to ghost, too weak to defend" zone',
-        summary: `You have ${formatCompact(summary.totalCount)} total troops inside a Ghost-Ready Lean Keep setup.`,
+        title: 'Total troops exceed your exact Ghosting Capacity',
+        summary: `You hold ${formatCompact(summary.totalCount)} troops vs ${formatCompact(
+          summary.ghostCapacity
+        )} ghost capacity (${profile.ghosting.marchSlots} × ${formatCompact(
+          profile.ghosting.marchSize
+        )}).`,
         detail:
-          'When total troops exceed your ghosting march capacity across all slots, enemies can zero your unghosted high-tier troops in SvS or Battlefield. Either trim down to ghostable marches or transition to a T1 Mounted Trap with flat refines.',
-        metricLabel: 'Total Troops',
+          'When total troops exceed Rally Spot March Size × March Slots, enemies can zero your unghosted high-tier troops in SvS or Battlefield. Trim excess troops or pivot to a T1 Mounted Trap.',
+        metricLabel: 'Ghosting Limit',
         currentValue: formatCompact(summary.totalCount),
-        targetValue: '≤ Ghostable March Cap',
+        targetValue: `≤ ${formatCompact(summary.ghostCapacity)}`,
         sourceBasis: 'LDShop Meta Guides · TopGameStrategies',
         actionType: 'open_troops',
         actionLabel: 'Trim Layers',
@@ -519,16 +541,17 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
         id: 'ghost-preset-tip',
         severity: 'optimize',
         category: 'Troops',
-        title: 'Keep fast ghosting presets & Truce ready',
-        summary: 'Your lean troop count stays manageable for fast evacuation during PvP events.',
+        title: 'Troops fit inside your Ghosting Capacity',
+        summary: `${formatCompact(summary.totalCount)} / ${formatCompact(
+          summary.ghostCapacity
+        )} capacity used across ${profile.ghosting.marchSlots} march slots.`,
         detail:
-          'Save long-duration rally ghost presets for your offensive Ranged, Mounted, and Ground marches. Focus wall general & gear upgrades later once you are ready to build a 350M+ T1 Mounted Trap.',
+          'Save long-duration rally ghost presets for your offensive marches. You can safely stay lean while avoiding K45–K50 zeroing risk.',
         sourceBasis: 'TopGameStrategies · r/Evony_TKR',
       });
     }
   }
 
-  // --- 1. GENERALS & SKILLS AUDIT ---
   if (main.role === 'Caution / Non-PvP' && !isGhosting) {
     recs.push({
       id: 'gen-non-pvp-main',
@@ -536,10 +559,14 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       category: 'Generals',
       title: `Replace ${main.name} on the wall before PvP`,
       summary: `${main.name} is designed for resource protection, not combat defense.`,
-      detail: `She provides minimal in-city troop buffs compared to S-tier wall mains like Boudica, Leo III, Isaac Brock, or George Dewey. Keep her strictly as a farming/bubble wall general.`,
+      detail: `She provides minimal in-city troop buffs compared to S-tier wall mains like Boudica, Leo III, Isaac Brock, or George Dewey.`,
       sourceBasis: 'TopGameStrategies · r/Evony_TKR',
-      actionType: 'open_generals',
-      actionLabel: 'Edit Generals',
+      actionType: 'apply_general_fix',
+      actionLabel: 'Swap to Boudica',
+      actionPayload: {
+        generalRole: 'main',
+        newGeneralId: 'boudica',
+      },
     });
   }
 
@@ -573,13 +600,14 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
         profile.assistantGeneral.ascendedStars > 1 ? 's' : ''
       } — those bonuses are ignored on the wall.`,
       detail:
-        'In Evony: The King’s Return, an Assistant General only contributes their Main Skill, Specialties, and Skill Books. Equipment, refines, dragons, covenants, and ascension stars only count on your Main Wall General.',
+        'In Evony, an Assistant General only contributes their Main Skill, Specialties, and Skill Books. Equipment, refines, dragons, covenants, and ascension stars only count on your Main Wall General.',
       metricLabel: 'Assistant Red Stars',
       currentValue: `${profile.assistantGeneral.ascendedStars}★`,
       targetValue: '0★ (focus Blood of Ares on Main)',
       sourceBasis: 'r/Evony_TKR · TopGameStrategies',
-      actionType: 'open_generals',
-      actionLabel: 'Review Assistant',
+      actionType: 'apply_general_fix',
+      actionLabel: 'Clear Asst Stars',
+      actionPayload: { zeroAssistantStars: true },
     });
   }
 
@@ -622,19 +650,6 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       actionType: 'open_generals',
       actionLabel: 'Open Covenant',
     });
-  } else if (!main.hasCovenant && !isGhosting) {
-    recs.push({
-      id: 'gen-no-covenant',
-      severity: 'optimize',
-      category: 'Generals',
-      title: `Consider a Covenant Wall Main long-term`,
-      summary: `${main.name} does not currently have a Covenant tree.`,
-      detail:
-        'S-tier Covenant mains like Boudica, Leo III, Isaac Brock, George Dewey, or George C. Marshall add up to 6 extra passive stat tiers over non-Covenant generals.',
-      sourceBasis: 'TopGameStrategies · r/Evony_TKR',
-      actionType: 'open_generals',
-      actionLabel: 'Compare Generals',
-    });
   }
 
   const equippedBookIds = [
@@ -651,8 +666,9 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       detail:
         'Extra range lets defending archers shoot enemy cavalry and ground troops earlier before melee contact—one of the highest-impact wall skill books in Evony.',
       sourceBasis: 'r/Evony_TKR · Empire Build Academy',
-      actionType: 'open_generals',
-      actionLabel: 'Add Skill Book',
+      actionType: 'apply_general_fix',
+      actionLabel: 'Equip Book',
+      actionPayload: { equipBookId: 'ranged_range_bonus' },
     });
   }
   if (
@@ -666,27 +682,83 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       title: 'Equip Siege Machine Range Bonus (Lv4)',
       summary: `Siege Range Bonus is essential for ${archMeta.shortName}.`,
       detail:
-        'Adds +200 range to defending siege engines so T11–T15 siege strike opposing ranged/siege waves first. Also equip +15% Siege Attack Range Civ gear (bracers/rings) on your Main Wall General.',
+        'Adds +200 range to defending siege engines so T11–T17 siege strike opposing ranged/siege waves first.',
       sourceBasis: 'Server 806 Mechanics · OneChilledGamer',
-      actionType: 'open_generals',
-      actionLabel: 'Add Skill Book',
+      actionType: 'apply_general_fix',
+      actionLabel: 'Equip Book',
+      actionPayload: { equipBookId: 'siege_range_bonus' },
     });
   }
 
-  if (isSiegeWall) {
-    recs.push({
-      id: 'siege-civ-gear-check',
-      severity: 'high',
-      category: 'Buffs',
-      title: 'Verify +15% Siege Attack Range Civ Gear',
-      summary: 'Siege Defense fails without extra Siege Attack Range on wall general gear.',
-      detail:
-        'Trusted Siege Defense guides emphasize pairing Siege Range Bonus (Lv4 skill book) with Civ gear pieces providing +15% Siege Attack Range so T11–T15 siege fire before enemy marches close the gap.',
-      sourceBasis: 'Server 806 Mechanics · LDShop Meta Guides',
-    });
+  if (!isGhosting) {
+    const eq = profile.equipment;
+    if (isSiegeWall && !eq.hasSiegeRangeCivPiece) {
+      recs.push({
+        id: 'gear-siege-civ-range',
+        severity: 'critical',
+        category: 'Gear',
+        title: 'Equip +15% Siege Attack Range Civilization Gear',
+        summary: 'Siege Defense underperforms without extra Siege Attack Range on wall general gear.',
+        detail:
+          'Pair Siege Range Bonus (Lv4 skill book) with a Civilization gear piece providing +15% Siege Attack Range (e.g. Koryo / Civ weapon or ring) so T11–T17 siege fire first.',
+        sourceBasis: 'Server 806 Mechanics · LDShop Meta Guides',
+        actionType: 'open_buffs',
+        actionLabel: 'Update Gear',
+      });
+    }
+
+    if (profile.keepLevel >= 38 && (eq.subGearTier === 'none' || eq.subGearTier === 'achaemenidae')) {
+      const estCurrent = eq.subCities * SUB_GEAR_OPTIONS[eq.subGearTier].approxPerSubAtkDebuff;
+      const estApollo = eq.subCities * SUB_GEAR_OPTIONS.apollo.approxPerSubAtkDebuff;
+      recs.push({
+        id: 'gear-sub-apollo',
+        severity: profile.keepLevel >= 42 ? 'critical' : 'high',
+        category: 'Gear',
+        title: 'Upgrade Sub-City Mayors along Achaemenidae → Parthian → Apollo',
+        summary: `With ${eq.subCities} subordinate cities on ${SUB_GEAR_OPTIONS[eq.subGearTier].label} (~-${estCurrent}%), advancing to Parthian/Apollo can reach ~-${estApollo}% Enemy Atk debuff.`,
+        detail:
+          'Important: Upgrade all 6 pieces of a Mayor’s set together rather than 1 piece at a time—breaking a 6-piece Achaemenidae or Parthian set removes its 6-piece debuff bonus. Use Battle-Tested Fragments from SvS to evolve Parthian into Apollo and verify secondary stats per piece.',
+        metricLabel: 'Est. Sub Gear Debuff',
+        currentValue: `~-${estCurrent}%`,
+        targetValue: `~-${estApollo}% (Apollo)`,
+        sourceBasis: 'LDShop Debuff Gear Guide · TopGameStrategies',
+        actionType: 'open_buffs',
+        actionLabel: 'Review Sub Gear',
+      });
+    } else if (profile.keepLevel >= 45 && eq.subGearTier === 'parthian') {
+      recs.push({
+        id: 'gear-parthian-to-apollo',
+        severity: 'high',
+        category: 'Gear',
+        title: 'Evolve Sub-City Parthian sets to Apollo for K45–K50 rallies',
+        summary: 'Apollo is the top non-Civilization debuff set required to blunt maxed T16/T17 marches.',
+        detail:
+          'Save Battle-Tested Fragments from SvS chests and upgrade each Mayor’s full 6-piece Parthian set to Apollo together so you never lose 6-piece set debuffs.',
+        sourceBasis: 'LDShop Debuff Gear Guide · r/Evony_TKR',
+        actionType: 'open_buffs',
+        actionLabel: 'Update Sub Gear',
+      });
+    }
+
+    if (
+      profile.keepLevel >= 40 &&
+      (eq.wallGearSet === 'dragon_ares' || eq.wallGearSet === 'achaemenidae_parthian')
+    ) {
+      recs.push({
+        id: 'gear-wall-upgrade',
+        severity: 'optimize',
+        category: 'Gear',
+        title: 'Plan Wall Gear evolution to Apollo, Asura, or Koryo Civilization',
+        summary: `Currently on ${eq.wallGearSet.replace(/_/g, ' ')}.`,
+        detail:
+          'For non-Civ walls, upgrading Parthian → Apollo or mixing Asura with 1–2 Apollo pieces raises base combat/debuff stats. Long-term, a full Koryo Civilization set unlocks Gold Advanced Refining.',
+        sourceBasis: 'r/Evony_TKR · TopGameStrategies',
+        actionType: 'open_buffs',
+        actionLabel: 'Check Wall Gear',
+      });
+    }
   }
 
-  // --- 2. TROOP LAYERING AUDIT ---
   if (summary.missingLayers.length > 0 && !isGhosting) {
     const preview = summary.missingLayers
       .slice(0, 4)
@@ -730,18 +802,21 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  if (isMountedTrap && summary.highTierMountedCount > 1_250_000) {
+  const trapHighCavThreshold = Math.max(1_250_000, Math.round(profile.ghosting.marchSize * 0.45));
+  if (isMountedTrap && summary.highTierMountedCount > trapHighCavThreshold) {
     recs.push({
       id: 'troop-high-cav-risk',
       severity: 'critical',
       category: 'Troops',
-      title: 'Reduce high-tier Mounted exposure (T12–T16)',
-      summary: `You hold ${formatCompact(summary.highTierMountedCount)} high-tier Mounted troops in a ${archMeta.shortName}.`,
+      title: `Reduce high-tier Mounted exposure (T12–T${maxTier})`,
+      summary: `You hold ${formatCompact(summary.highTierMountedCount)} high-tier Mounted troops vs safe unghosted cap (~${formatCompact(
+        trapHighCavThreshold
+      )}).`,
       detail:
-        'High-tier cavalry carry massive power per troop and get shredded fast by enemy Ranged rallies—causing brutal negative power trades. Either keep only small layers (~100K–200K) or ghost excess cavs when defending.',
-      metricLabel: 'T12+ Mounted',
+        'High-tier cavalry carry massive power per troop and get shredded fast by enemy Ranged rallies. Ghost excess T12+ Mounted using your Rally Spot slots when defending.',
+      metricLabel: `T12–T${maxTier} Mounted`,
       currentValue: formatCompact(summary.highTierMountedCount),
-      targetValue: '< 1.0M (ghost excess)',
+      targetValue: `≤ ${formatCompact(trapHighCavThreshold)} (ghost excess)`,
       sourceBasis: 'TopGameStrategies · r/Evony_TKR',
       actionType: 'open_troops',
       actionLabel: 'Inspect Layers',
@@ -770,7 +845,6 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  // Check T11 Siege & T12+ Ranged core damage lines
   if (!isGhosting && profile.troops.siege[11] < troopTargets.siege[11] * 0.7) {
     recs.push({
       id: 'troop-t11-siege',
@@ -791,10 +865,10 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  const highRanged = ([12, 13, 14, 15, 16] as TroopTier[])
+  const highRanged = ([12, 13, 14, 15, 16, 17] as TroopTier[])
     .filter((t) => t <= maxTier)
     .reduce((s, t) => s + (profile.troops.ranged[t] || 0), 0);
-  const targetHighRanged = ([12, 13, 14, 15, 16] as TroopTier[])
+  const targetHighRanged = ([12, 13, 14, 15, 16, 17] as TroopTier[])
     .filter((t) => t <= maxTier)
     .reduce((s, t) => s + (troopTargets.ranged[t] || 0), 0);
   if (!isGhosting && highRanged < targetHighRanged * 0.75) {
@@ -816,7 +890,6 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  // --- 3. FLAT REFINES & IN-CITY BUFFS AUDIT ---
   const mntFlat = profile.buffs.flatRefines.mounted;
   const mntFlatTarget = buffTargets.flatRefines.mounted;
   if (
@@ -833,7 +906,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       title: 'Prioritize Flat Mounted HP Refines on Wall Gear',
       summary: `Current +${formatExact(mntFlat.hp)} flat HP yields ~+${equivPct}% on T1 Mounted (target ~+${targetPct}%).`,
       detail:
-        'Flat refines massively outperform % refines on T1 troops because base HP is only ~480 and flat values are less exposed to enemy % debuffs. Focus wall gear refining on flat Mounted HP first, then flat Defense and flat Attack.',
+        'Flat refines massively outperform % refines on T1 troops because base HP is only ~480 and flat values are less exposed to enemy % debuffs.',
       metricLabel: 'Mounted Flat HP',
       currentValue: `+${formatExact(mntFlat.hp)}`,
       targetValue: `+${formatExact(mntFlatTarget.hp)}`,
@@ -843,7 +916,6 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  // T1 Ground Trap / Ground Heavy flat Ground HP check
   const grdFlat = profile.buffs.flatRefines.ground;
   const grdFlatTarget = buffTargets.flatRefines.ground;
   if ((isGroundTrap || isGroundWall) && grdFlatTarget.hp > 0 && grdFlat.hp < grdFlatTarget.hp * 0.75) {
@@ -913,7 +985,6 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     }
   }
 
-  // --- 4. ENEMY DEBUFFS AUDIT ---
   if (!isGhosting) {
     const debuffChecks: Array<{ type: TroopType; priority: Recommendation['severity'] }> = [
       { type: 'ranged', priority: 'critical' },
@@ -933,7 +1004,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
           title: `Increase Enemy ${TROOP_META[type].label} Attack Debuff`,
           summary: `Current -${cur}% leaves a ${tgt - cur}% gap versus the K${profile.keepLevel} benchmark (-${tgt}%).`,
           detail:
-            'Attack debuffs reduce enemy buffs up to half their total attack and protect every tier inside your keep. Upgrade Sub-City Mayor gear (Achaemenidae / Parthian pieces) and recruit debuff mayors like Baldwin, Mark Antony, or Hojo Ujiyasu.',
+            'Upgrade Sub-City Mayor gear along Achaemenidae → Parthian → Apollo (full 6-piece sets at once) and recruit debuff mayors like Baldwin, Mark Antony, or Hojo Ujiyasu.',
           metricLabel: `Enemy ${TROOP_META[type].short} Atk`,
           currentValue: `-${cur}%`,
           targetValue: `-${tgt}%`,
