@@ -1,7 +1,22 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { ARCHETYPE_INFO, getMetaBuffTargets, TROOP_META, TROOP_TYPES } from '../data/metaTargets';
-import { BuffInputs, KeepProfile, TroopStatSet, TroopType } from '../types/defense';
+import {
+  ARCHETYPE_INFO,
+  getMetaBuffTargets,
+  SUB_GEAR_OPTIONS,
+  TROOP_META,
+  TROOP_TYPES,
+  WALL_GEAR_OPTIONS,
+} from '../data/metaTargets';
+import {
+  BuffInputs,
+  EquipmentConfig,
+  KeepProfile,
+  SubGearTier,
+  TroopStatSet,
+  TroopType,
+  WallGearSet,
+} from '../types/defense';
 import { flatRefineToPercent, formatExact } from '../utils/recommendations';
 import { TroopEmblem } from './TroopEmblem';
 
@@ -13,6 +28,7 @@ interface BuffsViewProps {
     stat: keyof TroopStatSet,
     value: number
   ) => void;
+  onUpdateEquipment: (patch: Partial<EquipmentConfig>) => void;
   onApplyMetaBuffs: () => void;
   onClearBuffs: () => void;
 }
@@ -39,7 +55,7 @@ function StatMatrixSection({
   prefix: string;
   suffix: string;
   cols?: Array<{ key: keyof TroopStatSet; label: string }>;
-  headerAction?: React.ReactNode;
+  headerAction?: ReactNode;
   values: Record<TroopType, TroopStatSet>;
   targets: Record<TroopType, TroopStatSet>;
   onUpdate: (type: TroopType, stat: keyof TroopStatSet, val: number) => void;
@@ -99,7 +115,8 @@ function StatMatrixSection({
                           <input
                             type="number"
                             min={0}
-                            value={val}
+                            value={val === 0 ? '' : val}
+                            placeholder="0"
                             onFocus={(e) => e.currentTarget.select()}
                             onChange={(e) =>
                               onUpdate(type, col.key, Math.max(0, Number(e.target.value) || 0))
@@ -145,6 +162,7 @@ function StatMatrixSection({
 export function BuffsView({
   profile,
   onUpdateBuff,
+  onUpdateEquipment,
   onApplyMetaBuffs,
   onClearBuffs,
 }: BuffsViewProps) {
@@ -158,6 +176,11 @@ export function BuffsView({
   const flatTroopLabel = TROOP_META[flatTroopType].label;
   const activeFlat = profile.buffs.flatRefines[flatTroopType];
 
+  const eq = profile.equipment;
+  const subOption = SUB_GEAR_OPTIONS[eq.subGearTier];
+  const wallOption = WALL_GEAR_OPTIONS[eq.wallGearSet];
+  const estSubDebuff = eq.subCities * subOption.approxPerSubAtkDebuff;
+
   const debuffCols =
     debuffMode === 'basic'
       ? [{ key: 'atk' as const, label: 'Enemy Attack (-%)' }]
@@ -168,14 +191,10 @@ export function BuffsView({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
           <h1 className="font-display text-2xl font-bold text-[#f2f5f9]">
-            Buffs, Flat Refines & Debuffs
+            Buffs, Refines, Debuffs & Gear
           </h1>
           <p className="text-sm text-[#9aa5b6]">
-            Enter the exact percentages from your latest defense battle report and wall gear refines. Benchmarks scale for{' '}
-            <span className="text-[#c9a24b]">
-              K{profile.keepLevel} {arch.shortName}
-            </span>
-            .
+            Enter the exact percentages from your latest defense battle report, wall refines, and subordinate city gear (Achaemenidae → Parthian → Apollo → Civ).
           </p>
         </div>
 
@@ -195,6 +214,92 @@ export function BuffsView({
           </button>
         </div>
       </div>
+
+      {/* Sub-City & Wall Gear Progression Tracker */}
+      <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2 className="font-display text-lg font-semibold text-[#f0f3f7]">
+              Sub-City & Wall Gear Setup (Apollo / Parthian / Civ)
+            </h2>
+            <p className="text-xs text-[#8b96a8]">
+              Tracks your debuff gear tier (Achaemenidae → Parthian → Apollo) and Civilization Siege Range piece.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#c9a24b] tabular-nums">
+            Est. Sub Gear Contribution: ~-{estSubDebuff}% Enemy Atk
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <label className="space-y-1.5 text-xs text-[#b4bece]">
+            <span>Subordinate Cities ({eq.subCities})</span>
+            <input
+              type="number"
+              min={1}
+              max={12}
+              value={eq.subCities}
+              onChange={(e) =>
+                onUpdateEquipment({
+                  subCities: Math.max(1, Math.min(12, Number(e.target.value) || 1)),
+                })
+              }
+              className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] font-mono text-sm text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+            />
+          </label>
+
+          <label className="space-y-1.5 text-xs text-[#b4bece]">
+            <span>Sub-City Mayor Gear Tier</span>
+            <select
+              value={eq.subGearTier}
+              onChange={(e) => onUpdateEquipment({ subGearTier: e.target.value as SubGearTier })}
+              className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-xs text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+            >
+              {(Object.keys(SUB_GEAR_OPTIONS) as SubGearTier[]).map((k) => (
+                <option key={k} value={k}>
+                  {SUB_GEAR_OPTIONS[k].label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="space-y-1.5 text-xs text-[#b4bece]">
+            <span>Main Wall General Gear Set</span>
+            <select
+              value={eq.wallGearSet}
+              onChange={(e) => onUpdateEquipment({ wallGearSet: e.target.value as WallGearSet })}
+              className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-xs text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+            >
+              {(Object.keys(WALL_GEAR_OPTIONS) as WallGearSet[]).map((k) => (
+                <option key={k} value={k}>
+                  {WALL_GEAR_OPTIONS[k].label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[#252b36] text-xs text-[#9aa5b6]">
+          <div className="space-y-1">
+            <div>
+              <strong className="text-[#e8ecf2]">Sub-City Note:</strong> {subOption.note}
+            </div>
+            <div>
+              <strong className="text-[#e8ecf2]">Wall Gear Note:</strong> {wallOption.note}
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2 text-xs text-[#e8ecf2] cursor-pointer select-none whitespace-nowrap shrink-0">
+            <input
+              type="checkbox"
+              checked={eq.hasSiegeRangeCivPiece}
+              onChange={(e) => onUpdateEquipment({ hasSiegeRangeCivPiece: e.target.checked })}
+              className="accent-[#c9a24b] rounded"
+            />
+            +15% Siege Attack Range Civ Gear
+          </label>
+        </div>
+      </section>
 
       {/* Flat Refine Efficiency Insight */}
       <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-4">
