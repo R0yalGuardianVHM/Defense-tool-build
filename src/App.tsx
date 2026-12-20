@@ -1,4 +1,13 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Component,
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  type ChangeEvent,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import {
   Menu,
   Save,
@@ -11,14 +20,21 @@ import {
 } from 'lucide-react';
 import {
   ARCHETYPE_INFO,
+  createEmptyTroops,
+  getDefaultEquipmentConfig,
+  getDefaultGhostingConfig,
   getMetaBuffTargets,
   getMetaTroopTargets,
   STARTER_PRESETS,
+  TROOP_TIERS,
+  TROOP_TYPES,
 } from './data/metaTargets';
 import {
   BuffInputs,
   DefenseArchetype,
+  EquipmentConfig,
   GeneralSlotConfig,
+  GhostingConfig,
   KeepProfile,
   NavView,
   Recommendation,
@@ -36,15 +52,16 @@ import { TroopsView } from './components/TroopsView';
 import { BuffsView } from './components/BuffsView';
 import { RecommendationsView } from './components/RecommendationsView';
 
-const STORAGE_PROFILES_KEY = 'citadel_ward_profiles_v1';
-const STORAGE_ACTIVE_ID_KEY = 'citadel_ward_active_id_v1';
+const LEGACY_PROFILES_KEY = 'citadel_ward_profiles_v1';
+const STORAGE_PROFILES_KEY = 'citadel_ward_profiles_v2';
+const STORAGE_ACTIVE_ID_KEY = 'citadel_ward_active_id_v2';
 
 const VIEW_LABELS: Record<NavView, string> = {
   overview: 'Overview',
   quicksetup: 'Enter My Keep',
   generals: 'Wall Generals',
   troops: 'Troop Layers',
-  buffs: 'Buffs & Debuffs',
+  buffs: 'Buffs & Gear',
   recommendations: 'Recommendations',
 };
 
@@ -52,21 +69,174 @@ function cloneProfiles(): KeepProfile[] {
   return JSON.parse(JSON.stringify(STARTER_PRESETS)) as KeepProfile[];
 }
 
+function sanitizeProfile(raw: unknown, fallbackIndex = 0): KeepProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<KeepProfile>;
+  const fallback = STARTER_PRESETS[fallbackIndex % STARTER_PRESETS.length];
+
+  const archetype: DefenseArchetype =
+    p.archetype && p.archetype in ARCHETYPE_INFO ? p.archetype : fallback.archetype;
+
+  const keepLevel =
+    typeof p.keepLevel === 'number' && Number.isFinite(p.keepLevel)
+      ? Math.max(36, Math.min(50, Math.round(p.keepLevel)))
+      : Math.max(36, fallback.keepLevel);
+
+  const troops = createEmptyTroops();
+  for (const type of TROOP_TYPES) {
+    for (const tier of TROOP_TIERS) {
+      const val = p.troops?.[type]?.[tier];
+      troops[type][tier] =
+        typeof val === 'number' && Number.isFinite(val) ? Math.max(0, Math.floor(val)) : 0;
+    }
+  }
+
+  const normalizeGroup = (grp?: Partial<BuffInputs['inCity']>) => ({
+    ground: { atk: grp?.ground?.atk ?? 0, def: grp?.ground?.def ?? 0, hp: grp?.ground?.hp ?? 0 },
+    ranged: { atk: grp?.ranged?.atk ?? 0, def: grp?.ranged?.def ?? 0, hp: grp?.ranged?.hp ?? 0 },
+    mounted: { atk: grp?.mounted?.atk ?? 0, def: grp?.mounted?.def ?? 0, hp: grp?.mounted?.hp ?? 0 },
+    siege: { atk: grp?.siege?.atk ?? 0, def: grp?.siege?.def ?? 0, hp: grp?.siege?.hp ?? 0 },
+  });
+
+  const normalizeGeneral = (
+    slot: Partial<GeneralSlotConfig> | undefined,
+    def: GeneralSlotConfig
+  ): GeneralSlotConfig => ({
+    generalId: typeof slot?.generalId === 'string' ? slot.generalId : def.generalId,
+    ascendedStars:
+      typeof slot?.ascendedStars === 'number' && slot.ascendedStars >= 0 && slot.ascendedStars <= 5
+        ? (slot.ascendedStars as GeneralSlotConfig['ascendedStars'])
+        : def.ascendedStars,
+    specialties:
+      Array.isArray(slot?.specialties) && slot.specialties.length === 4
+        ? (slot.specialties as GeneralSlotConfig['specialties'])
+        : [...def.specialties],
+    covenantPartnersOwned: Array.isArray(slot?.covenantPartnersOwned)
+      ? slot.covenantPartnersOwned
+      : [...def.covenantPartnersOwned],
+    covenantTierOverride:
+      typeof slot?.covenantTierOverride === 'number' ? slot.covenantTierOverride : null,
+    skillBookIds:
+      Array.isArray(slot?.skillBookIds) && slot.skillBookIds.length === 3
+        ? (slot.skillBookIds as GeneralSlotConfig['skillBookIds'])
+        : [...def.skillBookIds],
+  });
+
+  const defGhost = getDefaultGhostingConfig(keepLevel);
+  const defEquip = getDefaultEquipmentConfig(keepLevel, archetype);
+
+  return {
+    id: typeof p.id === 'string' && p.id ? p.id : `profile-${Date.now()}-${fallbackIndex}`,
+    name: typeof p.name === 'string' && p.name ? p.name : fallback.name,
+    keepLevel,
+    archetype,
+    updatedAt: typeof p.updatedAt === 'string' ? p.updatedAt : new Date().toISOString(),
+    mainGeneral: normalizeGeneral(p.mainGeneral, fallback.mainGeneral),
+    assistantGeneral: normalizeGeneral(p.assistantGeneral, fallback.assistantGeneral),
+    troops,
+    buffs: {
+      inCity: normalizeGroup(p.buffs?.inCity),
+      enemyDebuff: normalizeGroup(p.buffs?.enemyDebuff),
+      flatRefines: normalizeGroup(p.buffs?.flatRefines),
+    },
+    ghosting: {
+      marchSize:
+        typeof p.ghosting?.marchSize === 'number' && p.ghosting.marchSize > 0
+          ? p.ghosting.marchSize
+          : defGhost.marchSize,
+      marchSlots:
+        typeof p.ghosting?.marchSlots === 'number' && p.ghosting.marchSlots > 0
+          ? p.ghosting.marchSlots
+          : defGhost.marchSlots,
+    },
+    equipment: {
+      subCities:
+        typeof p.equipment?.subCities === 'number' ? p.equipment.subCities : defEquip.subCities,
+      subGearTier: p.equipment?.subGearTier ?? defEquip.subGearTier,
+      wallGearSet: p.equipment?.wallGearSet ?? defEquip.wallGearSet,
+      hasSiegeRangeCivPiece:
+        typeof p.equipment?.hasSiegeRangeCivPiece === 'boolean'
+          ? p.equipment.hasSiegeRangeCivPiece
+          : defEquip.hasSiegeRangeCivPiece,
+    },
+  };
+}
+
 function loadInitialProfiles(): KeepProfile[] {
   try {
-    const raw = localStorage.getItem(STORAGE_PROFILES_KEY);
-    if (!raw) return cloneProfiles();
-    const parsed = JSON.parse(raw) as KeepProfile[];
-    if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].troops) {
-      return parsed;
+    const rawV2 = localStorage.getItem(STORAGE_PROFILES_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2);
+      if (Array.isArray(parsed)) {
+        const cleaned = parsed
+          .map((item, idx) => sanitizeProfile(item, idx))
+          .filter((item): item is KeepProfile => item !== null);
+        if (cleaned.length > 0) return cleaned;
+      }
     }
-    return cloneProfiles();
+
+    // Carry over any custom user profiles from v1 alongside all new starter presets
+    const presets = cloneProfiles();
+    const rawV1 = localStorage.getItem(LEGACY_PROFILES_KEY);
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1);
+      if (Array.isArray(parsedV1)) {
+        const customFromV1 = parsedV1
+          .filter((item) => item && typeof item.id === 'string' && !item.id.startsWith('preset-'))
+          .map((item, idx) => sanitizeProfile(item, idx))
+          .filter((item): item is KeepProfile => item !== null);
+        return [...customFromV1, ...presets];
+      }
+    }
+    return presets;
   } catch {
     return cloneProfiles();
   }
 }
 
-export default function App() {
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  state = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error.message };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Citadel Ward render error:', error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#0c0e12] text-[#e8ecf2] flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-[#14181f] border border-[#2c3442] rounded-lg p-6 space-y-4">
+            <h1 className="font-display text-lg font-bold text-[#f2f5f9]">
+              Unable to load saved keep data
+            </h1>
+            <p className="text-xs text-[#9aa5b6]">{this.state.message}</p>
+            <button
+              onClick={() => {
+                localStorage.removeItem(STORAGE_PROFILES_KEY);
+                localStorage.removeItem(STORAGE_ACTIVE_ID_KEY);
+                localStorage.removeItem(LEGACY_PROFILES_KEY);
+                window.location.reload();
+              }}
+              className="px-4 py-2 rounded-md bg-[#c9a24b] text-[#0c0e12] text-xs font-semibold"
+            >
+              Reset Saved Profiles & Reload
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function CitadelWardApp() {
   const [profiles, setProfiles] = useState<KeepProfile[]>(loadInitialProfiles);
   const [activeId, setActiveId] = useState<string>(() => {
     try {
@@ -102,7 +272,7 @@ export default function App() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
-    }, 2600);
+    }, 2800);
   };
 
   const updateActive = (updater: (prev: KeepProfile) => KeepProfile) => {
@@ -125,11 +295,23 @@ export default function App() {
   );
 
   const handleChangeKeepLevel = (keepLevel: number) => {
-    updateActive((p) => ({ ...p, keepLevel }));
+    updateActive((p) => ({
+      ...p,
+      keepLevel,
+      name: p.id.startsWith('preset-')
+        ? `K${keepLevel} ${ARCHETYPE_INFO[p.archetype].shortName}`
+        : p.name,
+    }));
   };
 
   const handleChangeArchetype = (archetype: DefenseArchetype) => {
-    updateActive((p) => ({ ...p, archetype }));
+    updateActive((p) => ({
+      ...p,
+      archetype,
+      name: p.id.startsWith('preset-')
+        ? `K${p.keepLevel} ${ARCHETYPE_INFO[archetype].shortName}`
+        : p.name,
+    }));
   };
 
   const handleUpdateMainGeneral = (next: GeneralSlotConfig) => {
@@ -138,6 +320,20 @@ export default function App() {
 
   const handleUpdateAssistantGeneral = (next: GeneralSlotConfig) => {
     updateActive((p) => ({ ...p, assistantGeneral: next }));
+  };
+
+  const handleUpdateGhosting = (patch: Partial<GhostingConfig>) => {
+    updateActive((p) => ({
+      ...p,
+      ghosting: { ...p.ghosting, ...patch },
+    }));
+  };
+
+  const handleUpdateEquipment = (patch: Partial<EquipmentConfig>) => {
+    updateActive((p) => ({
+      ...p,
+      equipment: { ...p.equipment, ...patch },
+    }));
   };
 
   const handleUpdateTroop = (type: TroopType, tier: TroopTier, count: number) => {
@@ -215,6 +411,7 @@ export default function App() {
       }
       return;
     }
+
     if (rec.actionType === 'apply_all_layers') {
       const targets = getMetaTroopTargets(activeProfile.keepLevel, activeProfile.archetype);
       updateActive((p) => {
@@ -224,7 +421,7 @@ export default function App() {
           mounted: { ...p.troops.mounted },
           siege: { ...p.troops.siege },
         };
-        (['ground', 'ranged', 'mounted', 'siege'] as TroopType[]).forEach((type) => {
+        TROOP_TYPES.forEach((type) => {
           (Object.keys(targets[type]) as unknown as TroopTier[]).forEach((tierKey) => {
             const tier = Number(tierKey) as TroopTier;
             if ((next[type][tier] || 0) === 0 && targets[type][tier] > 0) {
@@ -237,6 +434,47 @@ export default function App() {
       showToast('Filled missing troop layers with 100K buffers.');
       return;
     }
+
+    if (rec.actionType === 'apply_general_fix' && rec.actionPayload) {
+      const { generalRole, newGeneralId, equipBookId, zeroAssistantStars } = rec.actionPayload;
+      if (zeroAssistantStars) {
+        updateActive((p) => ({
+          ...p,
+          assistantGeneral: { ...p.assistantGeneral, ascendedStars: 0 },
+        }));
+        showToast('Cleared Assistant ascension stars (only Main General stars count).');
+        return;
+      }
+      if (newGeneralId && generalRole === 'main') {
+        updateActive((p) => ({
+          ...p,
+          mainGeneral: { ...p.mainGeneral, generalId: newGeneralId },
+        }));
+        showToast('Updated Main Wall General.');
+        return;
+      }
+      if (equipBookId) {
+        updateActive((p) => {
+          const mainBooks: [string, string, string] = [...p.mainGeneral.skillBookIds];
+          const asstBooks: [string, string, string] = [...p.assistantGeneral.skillBookIds];
+          const emptyMain = mainBooks.findIndex((b) => b === 'none');
+          if (emptyMain !== -1) {
+            mainBooks[emptyMain] = equipBookId;
+            return { ...p, mainGeneral: { ...p.mainGeneral, skillBookIds: mainBooks } };
+          }
+          const emptyAsst = asstBooks.findIndex((b) => b === 'none');
+          if (emptyAsst !== -1) {
+            asstBooks[emptyAsst] = equipBookId;
+            return { ...p, assistantGeneral: { ...p.assistantGeneral, skillBookIds: asstBooks } };
+          }
+          asstBooks[2] = equipBookId;
+          return { ...p, assistantGeneral: { ...p.assistantGeneral, skillBookIds: asstBooks } };
+        });
+        showToast('Equipped skill book onto Wall pairing.');
+        return;
+      }
+    }
+
     if (rec.actionType === 'open_generals') setActiveView('generals');
     else if (rec.actionType === 'open_buffs') setActiveView('buffs');
     else if (rec.actionType === 'open_troops') setActiveView('troops');
@@ -288,21 +526,21 @@ export default function App() {
     showToast('Exported keep JSON.');
   };
 
-  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportJson = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as KeepProfile;
-        if (!parsed.troops || !parsed.mainGeneral || !parsed.buffs) {
+        const parsed = JSON.parse(String(reader.result));
+        const sanitized = sanitizeProfile(parsed, 0);
+        if (!sanitized) {
           showToast('Invalid profile JSON format.');
           return;
         }
         const imported: KeepProfile = {
-          ...parsed,
+          ...sanitized,
           id: `profile-${Date.now()}`,
-          name: parsed.name || 'Imported Keep',
           updatedAt: new Date().toISOString(),
         };
         setProfiles((prev) => [...prev, imported]);
@@ -331,7 +569,6 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar Contract */}
         <header className="h-16 px-4 sm:px-8 border-b border-[#252b36] bg-[#0c0e12]/95 sticky top-0 z-30 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -357,7 +594,7 @@ export default function App() {
               value={activeProfile.id}
               onChange={(e) => setActiveId(e.target.value)}
               aria-label="Select keep profile"
-              className="h-9 max-w-[185px] sm:max-w-[220px] px-2.5 rounded-md bg-[#14181f] border border-[#2c3442] text-xs font-medium text-[#e8ecf2] focus:outline-none focus:ring-2 focus:ring-[#c9a24b] truncate"
+              className="h-9 max-w-[185px] sm:max-w-[230px] px-2.5 rounded-md bg-[#14181f] border border-[#2c3442] text-xs font-medium text-[#e8ecf2] focus:outline-none focus:ring-2 focus:ring-[#c9a24b] truncate"
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -376,7 +613,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* Main Content Viewport */}
         <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-8 py-6 sm:py-8">
           {activeView === 'overview' && (
             <OverviewView
@@ -398,6 +634,8 @@ export default function App() {
               onReplaceTroops={handleReplaceTroops}
               onUpdateTroop={handleUpdateTroop}
               onUpdateBuff={handleUpdateBuff}
+              onUpdateGhosting={handleUpdateGhosting}
+              onUpdateEquipment={handleUpdateEquipment}
               onClearBuffs={handleClearBuffs}
               onNavigate={setActiveView}
               onApplyRecommendation={handleApplyRecommendation}
@@ -424,6 +662,7 @@ export default function App() {
             <BuffsView
               profile={activeProfile}
               onUpdateBuff={handleUpdateBuff}
+              onUpdateEquipment={handleUpdateEquipment}
               onApplyMetaBuffs={handleApplyMetaBuffs}
               onClearBuffs={handleClearBuffs}
             />
@@ -439,7 +678,6 @@ export default function App() {
         </main>
       </div>
 
-      {/* Profiles Modal */}
       {manageOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75">
           <div className="w-full max-w-lg rounded-lg bg-[#14181f] border border-[#2c3442] overflow-hidden">
@@ -457,7 +695,6 @@ export default function App() {
             </div>
 
             <div className="p-6 space-y-5">
-              {/* Save copy */}
               <div className="space-y-2">
                 <label className="block text-xs font-medium text-[#b4bece]">
                   Rename Current Profile
@@ -492,7 +729,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Saved Profiles List */}
               <div className="space-y-2 pt-2 border-t border-[#252b36]">
                 <div className="text-xs font-medium text-[#b4bece]">Saved Profiles</div>
                 <div className="max-h-48 overflow-y-auto divide-y divide-[#252b36] border border-[#252b36] rounded-md">
@@ -533,7 +769,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Import / Export / Reset */}
               <div className="pt-3 border-t border-[#252b36] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -571,7 +806,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Quiet Toast Feedback */}
       {toast && (
         <div
           role="status"
@@ -581,5 +815,13 @@ export default function App() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AppErrorBoundary>
+      <CitadelWardApp />
+    </AppErrorBoundary>
   );
 }
