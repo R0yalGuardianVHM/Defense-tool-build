@@ -10,6 +10,7 @@ import {
   getMetaBuffTargets,
   getMetaTroopTargets,
   SUB_GEAR_OPTIONS,
+  THREAT_LEVEL_INFO,
   TROOP_META,
   TROOP_POWER_BY_TIER,
   TROOP_TIERS,
@@ -23,6 +24,7 @@ import {
   Recommendation,
   StatBundle,
   StatKey,
+  ThreatLevel,
   TroopMatrix,
   TroopTier,
   TroopType,
@@ -288,10 +290,11 @@ export function computeTroopSummary(
   troops: TroopMatrix,
   keepLevel: number,
   archetype: KeepProfile['archetype'],
-  ghosting?: KeepProfile['ghosting']
+  ghosting?: KeepProfile['ghosting'],
+  threatLevel: ThreatLevel = 'mid_rallies'
 ): TroopSummary {
   const maxTier = getMaxUnlockedTier(keepLevel);
-  const targets = getMetaTroopTargets(keepLevel, archetype);
+  const targets = getMetaTroopTargets(keepLevel, archetype, threatLevel);
 
   let totalCount = 0;
   let totalPower = 0;
@@ -375,7 +378,9 @@ export function computeMatchups(
   profile: KeepProfile,
   summary: TroopSummary
 ): MatchupRating[] {
-  const targets = getMetaBuffTargets(profile.keepLevel, profile.archetype);
+  const threat = profile.threatLevel ?? 'mid_rallies';
+  const targets = getMetaBuffTargets(profile.keepLevel, profile.archetype, threat);
+  const troopTargets = getMetaTroopTargets(profile.keepLevel, profile.archetype, threat);
   const b = profile.buffs;
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
   const genEval = computeGeneralContributions(profile.mainGeneral, profile.assistantGeneral);
@@ -392,26 +397,31 @@ export function computeMatchups(
   const toStatus = (score: number): MatchupRating['status'] =>
     score >= 76 ? 'Strong' : score >= 56 ? 'Moderate' : score >= 36 ? 'Vulnerable' : 'Critical';
 
+  // Effective T1 synergy combines T1 count with flat Mounted HP multiplier
+  const t1CountRatio =
+    troopTargets.mounted[1] > 0 ? Math.min(1.2, summary.t1MountedCount / troopTargets.mounted[1]) : 1;
+  const flatMntHpRatio =
+    b.flatRefines.mounted.hp / Math.max(1, targets.flatRefines.mounted.hp || 4800);
+  const effectiveT1Factor = Math.min(1.25, t1CountRatio * 0.55 + Math.min(1.25, flatMntHpRatio) * 0.55);
+
   const rngDebuffRatio = effDebuffRngAtk / Math.max(1, targets.enemyDebuff.ranged.atk);
-  const flatMntHpRatio = b.flatRefines.mounted.hp / Math.max(1, targets.flatRefines.mounted.hp || 4000);
-  const t1MntPenalty = summary.t1MountedCount < 100_000_000 && profile.archetype === 't1_mounted_trap' ? -18 : 0;
-  const highCavSafeLimit = Math.max(1_200_000, Math.round(profile.ghosting.marchSize * 0.45));
+  const highCavSafeLimit = Math.max(1_500_000, Math.round(profile.ghosting.marchSize * 0.45));
   const highCavPenalty =
     profile.archetype === 't1_mounted_trap' && summary.highTierMountedCount > highCavSafeLimit ? -20 : 0;
   const rngRangeBonus = (gs.rangedRange ?? 0) > 0 ? 5 : -6;
   const rangedIncomingScore = clamp(
-    42 + rngDebuffRatio * 28 + Math.min(1.2, flatMntHpRatio) * 20 + t1MntPenalty + highCavPenalty + rngRangeBonus
+    24 + Math.min(1.2, rngDebuffRatio) * 32 + effectiveT1Factor * 34 + highCavPenalty + rngRangeBonus
   );
 
   const grdDebuffRatio = effDebuffGrdAtk / Math.max(1, targets.enemyDebuff.ground.atk);
   const rngAtkRatio = effInCityRngAtk / Math.max(1, targets.inCity.ranged.atk);
   const groundIncomingScore = clamp(
-    35 + grdDebuffRatio * 30 + Math.min(1.2, rngAtkRatio) * 25 + (summary.t1MountedCount > 120_000_000 ? 10 : -8)
+    18 + Math.min(1.15, grdDebuffRatio) * 38 + Math.min(1.2, rngAtkRatio) * 28 + effectiveT1Factor * 12
   );
 
   const mntDebuffRatio = effDebuffMntAtk / Math.max(1, targets.enemyDebuff.mounted.atk);
   const layerRatio = summary.layerCoveragePct / 100;
-  const mountedIncomingScore = clamp(32 + mntDebuffRatio * 32 + layerRatio * 28);
+  const mountedIncomingScore = clamp(24 + Math.min(1.2, mntDebuffRatio) * 36 + layerRatio * 32);
 
   const sgeDebuffRatio = effDebuffSgeAtk / Math.max(1, targets.enemyDebuff.siege.atk);
   const ownSgeAtkRatio = effInCitySgeAtk / Math.max(1, targets.inCity.siege.atk);
@@ -419,11 +429,11 @@ export function computeMatchups(
     .filter((t) => t <= maxTier)
     .reduce((acc, t) => acc + (profile.troops.siege[t] || 0), 0);
   const siegeBonus =
-    (highSiege >= 3_500_000 ? 12 : highSiege >= 2_000_000 ? 5 : -10) +
+    (highSiege >= 4_500_000 ? 12 : highSiege >= 2_500_000 ? 5 : -10) +
     ((gs.siegeRange ?? 0) > 0 ? 4 : 0) +
     (profile.equipment.hasSiegeRangeCivPiece ? 5 : 0);
   const siegeIncomingScore = clamp(
-    28 + sgeDebuffRatio * 30 + Math.min(1.2, ownSgeAtkRatio) * 26 + siegeBonus
+    24 + Math.min(1.2, sgeDebuffRatio) * 32 + Math.min(1.2, ownSgeAtkRatio) * 28 + siegeBonus
   );
 
   return [
@@ -437,7 +447,7 @@ export function computeMatchups(
           ? `Over-exposed high-tier Mounted (${formatCompact(summary.highTierMountedCount)}) risks negative power trade.`
           : rngDebuffRatio < 0.8
           ? `Enemy Ranged Atk debuff (-${effDebuffRngAtk}%) is below target (-${targets.enemyDebuff.ranged.atk}%).`
-          : `Ranged debuff and Mounted HP wall hold strong against incoming archer marches.`,
+          : `Ranged debuff (-${effDebuffRngAtk}%) and T1 Mounted HP wall hold strong against archer marches.`,
     },
     {
       attackType: 'ground',
@@ -445,9 +455,9 @@ export function computeMatchups(
       status: toStatus(groundIncomingScore),
       score: groundIncomingScore,
       reason:
-        grdDebuffRatio < 0.8
-          ? `Raise enemy Ground Atk debuff from -${effDebuffGrdAtk}% toward -${targets.enemyDebuff.ground.atk}%.`
-          : `Your Mounted buffer and Ranged counter-fire punish heavy infantry rallies.`,
+        grdDebuffRatio < 0.78
+          ? `Low Enemy Ground Atk debuff (-${effDebuffGrdAtk}% vs -${targets.enemyDebuff.ground.atk}%) leaves your frontline exposed to heavy Ground marches.`
+          : `Your Ground debuff (-${effDebuffGrdAtk}%) and Ranged counter-fire punish heavy infantry rallies.`,
     },
     {
       attackType: 'mounted',
@@ -457,7 +467,7 @@ export function computeMatchups(
       reason:
         summary.missingLayers.length > 0
           ? `${summary.missingLayers.length} missing troop layer${summary.missingLayers.length > 1 ? 's' : ''} let cavalry punch deeper into your Ranged line.`
-          : `Complete layering and Mounted debuffs stop cavalry charges early.`,
+          : `Complete layering and Mounted debuffs (-${effDebuffMntAtk}%) stop cavalry charges early.`,
     },
     {
       attackType: 'siege',
@@ -479,15 +489,18 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
   const main = getGeneralById(profile.mainGeneral.generalId);
   const assistant = getGeneralById(profile.assistantGeneral.generalId);
   const archMeta = ARCHETYPE_INFO[profile.archetype];
+  const threat = profile.threatLevel ?? 'mid_rallies';
+  const threatMeta = THREAT_LEVEL_INFO[threat];
   const genEval = computeGeneralContributions(profile.mainGeneral, profile.assistantGeneral);
   const summary = computeTroopSummary(
     profile.troops,
     profile.keepLevel,
     profile.archetype,
-    profile.ghosting
+    profile.ghosting,
+    threat
   );
-  const troopTargets = getMetaTroopTargets(profile.keepLevel, profile.archetype);
-  const buffTargets = getMetaBuffTargets(profile.keepLevel, profile.archetype);
+  const troopTargets = getMetaTroopTargets(profile.keepLevel, profile.archetype, threat);
+  const buffTargets = getMetaBuffTargets(profile.keepLevel, profile.archetype, threat);
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
 
   const isGhosting = profile.archetype === 'ghosting_lean';
@@ -759,6 +772,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     }
   }
 
+  // --- TROOP LAYERING & WALL RATIO CHECKS ---
   if (summary.missingLayers.length > 0 && !isGhosting) {
     const preview = summary.missingLayers
       .slice(0, 4)
@@ -772,7 +786,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       title: `Fill ${summary.missingLayers.length} missing troop layer${summary.missingLayers.length > 1 ? 's' : ''}`,
       summary: `Zero troops in: ${preview}${more}.`,
       detail:
-        'Even a 50K–100K micro-layer forces enemy marches to waste an entire attack round targeting that tier. Empty tiers allow enemy troops to skip straight to your high-value backline.',
+        'Even a micro-layer forces enemy marches to waste an entire attack round targeting that tier. Empty tiers allow enemy troops to skip straight to your high-value backline.',
       metricLabel: 'Layer Coverage',
       currentValue: `${summary.filledUnlockedSlots}/${summary.totalUnlockedSlots} tiers`,
       targetValue: `${summary.totalUnlockedSlots}/${summary.totalUnlockedSlots} tiers`,
@@ -782,14 +796,19 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
+  // Effective T1 + Flat HP Synergy check for Mounted Traps
   const t1MntTarget = troopTargets.mounted[1];
-  if (!isGhosting && profile.troops.mounted[1] < t1MntTarget * 0.75) {
+  const mntFlat = profile.buffs.flatRefines.mounted;
+  const mntFlatTarget = buffTargets.flatRefines.mounted;
+  const hasStrongFlatMnt = mntFlatTarget.hp > 0 && mntFlat.hp >= mntFlatTarget.hp * 0.85;
+
+  if (!isGhosting && profile.troops.mounted[1] < t1MntTarget * (hasStrongFlatMnt ? 0.65 : 0.78)) {
     recs.push({
       id: 'troop-t1-mounted',
       severity: isMountedTrap || isHybridTrap ? 'critical' : 'high',
       category: 'Troops',
       title: 'Expand your T1 Mounted meat shield',
-      summary: `Add ~${formatCompact(t1MntTarget - profile.troops.mounted[1])} T1 Mounted to hit the K${profile.keepLevel} ${archMeta.shortName} target.`,
+      summary: `Add ~${formatCompact(t1MntTarget - profile.troops.mounted[1])} T1 Mounted for K${profile.keepLevel} ${threatMeta.shortLabel} (${archMeta.shortName}).`,
       detail:
         'T1 Mounted troops gain huge percentage returns from flat refines while keeping total keep power low—forcing positive power exchanges against heavy Ranged and Ground marches.',
       metricLabel: 'T1 Mounted',
@@ -802,7 +821,81 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  const trapHighCavThreshold = Math.max(1_250_000, Math.round(profile.ghosting.marchSize * 0.45));
+  // Personalized Wall Cushion Ratio Check (T2 & T3 relative to the player's own T1 size!)
+  if (!isGhosting && (isMountedTrap || isHybridTrap) && profile.troops.mounted[1] >= 250_000_000) {
+    const t1Mnt = profile.troops.mounted[1];
+    const t2Mnt = profile.troops.mounted[2] || 0;
+    const t3Mnt = profile.troops.mounted[3] || 0;
+    const recT2 = Math.max(troopTargets.mounted[2], Math.round(t1Mnt * 0.15));
+    const recT3 = Math.max(troopTargets.mounted[3], Math.round(t1Mnt * 0.045));
+
+    if (t2Mnt < t1Mnt * 0.12) {
+      recs.push({
+        id: 'troop-t2-mounted-ratio',
+        severity: t2Mnt < t1Mnt * 0.06 ? 'critical' : 'high',
+        category: 'Troops',
+        title: 'Build T2 Mounted cushion to protect your T1 wall',
+        summary: `With ${formatCompact(t1Mnt)} T1 Mounted, having only ${formatCompact(
+          t2Mnt
+        )} T2 lets multi-tick hits burn straight into your T1s.`,
+        detail: `Aim for T2 Mounted at ~15%–20% of your T1 count (~${formatCompact(
+          recT2
+        )}) so T2 absorbs heavy initial waves alongside your T1 flat-refine wall.`,
+        metricLabel: 'T2 Mounted Cushion',
+        currentValue: formatCompact(t2Mnt),
+        targetValue: formatCompact(recT2),
+        sourceBasis: 'r/Evony_TKR · TopGameStrategies',
+        actionType: 'apply_troop_layer',
+        actionLabel: 'Set to Target',
+        actionPayload: { troopType: 'mounted', tier: 2, targetCount: recT2 },
+      });
+    }
+
+    if (t3Mnt < t1Mnt * 0.035) {
+      recs.push({
+        id: 'troop-t3-mounted-ratio',
+        severity: 'high',
+        category: 'Troops',
+        title: 'Build T3 Mounted cushion layer',
+        summary: `T3 Mounted (${formatCompact(t3Mnt)}) is thin relative to your ${formatCompact(t1Mnt)} T1 wall.`,
+        detail: `Target ~4%–6% of your T1 count (~${formatCompact(
+          recT3
+        )}) in T3 Mounted so attackers burn extra rounds clearing T3 before touching T2/T1.`,
+        metricLabel: 'T3 Mounted Cushion',
+        currentValue: formatCompact(t3Mnt),
+        targetValue: formatCompact(recT3),
+        sourceBasis: 'r/Evony_TKR · TopGameStrategies',
+        actionType: 'apply_troop_layer',
+        actionLabel: 'Set to Target',
+        actionPayload: { troopType: 'mounted', tier: 3, targetCount: recT3 },
+      });
+    }
+  }
+
+  if (!isGhosting && isGroundTrap && profile.troops.ground[1] >= 250_000_000) {
+    const t1Grd = profile.troops.ground[1];
+    const t2Grd = profile.troops.ground[2] || 0;
+    const recT2Grd = Math.max(troopTargets.ground[2], Math.round(t1Grd * 0.15));
+    if (t2Grd < t1Grd * 0.12) {
+      recs.push({
+        id: 'troop-t2-ground-ratio',
+        severity: 'high',
+        category: 'Troops',
+        title: 'Build T2 Ground cushion to support your T1 infantry wall',
+        summary: `With ${formatCompact(t1Grd)} T1 Ground, target ~${formatCompact(recT2Grd)} T2 Ground.`,
+        detail: 'A thicker T2 Ground layer prevents ranged & mounted hits from shredding straight through your T1 sponge.',
+        metricLabel: 'T2 Ground Cushion',
+        currentValue: formatCompact(t2Grd),
+        targetValue: formatCompact(recT2Grd),
+        sourceBasis: 'r/Evony_TKR · LDShop Meta Guides',
+        actionType: 'apply_troop_layer',
+        actionLabel: 'Set to Target',
+        actionPayload: { troopType: 'ground', tier: 2, targetCount: recT2Grd },
+      });
+    }
+  }
+
+  const trapHighCavThreshold = Math.max(1_500_000, Math.round(profile.ghosting.marchSize * 0.45));
   if (isMountedTrap && summary.highTierMountedCount > trapHighCavThreshold) {
     recs.push({
       id: 'troop-high-cav-risk',
@@ -854,7 +947,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
       summary: `T11 Siege shares top-tier attack range while trading far better on healing cost and power ratio.`,
       detail: `Current meta uses T11 Siege ("siege bombs") to punish incoming ranged marches from distance. Target ~${formatCompact(
         troopTargets.siege[11]
-      )} for K${profile.keepLevel} ${archMeta.shortName}.`,
+      )} for K${profile.keepLevel} ${threatMeta.shortLabel}.`,
       metricLabel: 'T11 Siege',
       currentValue: formatCompact(profile.troops.siege[11]),
       targetValue: formatCompact(troopTargets.siege[11]),
@@ -871,7 +964,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
   const targetHighRanged = ([12, 13, 14, 15, 16, 17] as TroopTier[])
     .filter((t) => t <= maxTier)
     .reduce((s, t) => s + (troopTargets.ranged[t] || 0), 0);
-  if (!isGhosting && highRanged < targetHighRanged * 0.75) {
+  if (!isGhosting && highRanged < targetHighRanged * 0.72) {
     recs.push({
       id: 'troop-high-ranged',
       severity: isRangedWall ? 'critical' : 'optimize',
@@ -890,8 +983,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     });
   }
 
-  const mntFlat = profile.buffs.flatRefines.mounted;
-  const mntFlatTarget = buffTargets.flatRefines.mounted;
+  // --- FLAT REFINES & IN-CITY BUFFS ---
   if (
     (isMountedTrap || isHybridTrap || isRangedWall || summary.t1MountedCount >= 100_000_000) &&
     mntFlatTarget.hp > 0 &&
@@ -960,7 +1052,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     for (const type of TROOP_TYPES) {
       const atkCur = profile.buffs.inCity[type].atk;
       const atkTgt = buffTargets.inCity[type].atk;
-      if (atkCur < atkTgt * 0.78) {
+      if (atkCur < atkTgt * 0.8) {
         recs.push({
           id: `buff-atk-${type}`,
           severity:
@@ -972,7 +1064,7 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
               : 'optimize',
           category: 'Buffs',
           title: `Raise In-City ${TROOP_META[type].label} Attack`,
-          summary: `Currently ${atkCur}% vs K${profile.keepLevel} ${archMeta.shortName} target of ${atkTgt}%.`,
+          summary: `Currently ${atkCur}% vs K${profile.keepLevel} ${threatMeta.shortLabel} benchmark of ${atkTgt}%.`,
           detail: `Focus Military Academy research, wall general specialties, duty officers, dragon/spiritual beast talents, and blazons to close the ${atkTgt - atkCur}% gap.`,
           metricLabel: `${TROOP_META[type].label} Atk`,
           currentValue: `${atkCur}%`,
@@ -985,7 +1077,15 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     }
   }
 
+  // --- ENEMY DEBUFFS & LOPSIDED HOLE DETECTION ---
   if (!isGhosting) {
+    const maxAtkDebuff = Math.max(
+      profile.buffs.enemyDebuff.ground.atk,
+      profile.buffs.enemyDebuff.ranged.atk,
+      profile.buffs.enemyDebuff.mounted.atk,
+      profile.buffs.enemyDebuff.siege.atk
+    );
+
     const debuffChecks: Array<{ type: TroopType; priority: Recommendation['severity'] }> = [
       { type: 'ranged', priority: 'critical' },
       { type: 'siege', priority: isMountedTrap || isSiegeWall ? 'critical' : 'high' },
@@ -996,15 +1096,21 @@ export function generateRecommendations(profile: KeepProfile): Recommendation[] 
     debuffChecks.forEach(({ type, priority }) => {
       const cur = profile.buffs.enemyDebuff[type].atk;
       const tgt = buffTargets.enemyDebuff[type].atk;
-      if (cur < tgt * 0.8) {
+      const isLopsidedHole = maxAtkDebuff >= 900 && cur < maxAtkDebuff * 0.6;
+
+      if (isLopsidedHole || cur < tgt * 0.8) {
         recs.push({
           id: `debuff-${type}-atk`,
-          severity: priority,
+          severity: isLopsidedHole ? 'critical' : priority,
           category: 'Debuffs',
-          title: `Increase Enemy ${TROOP_META[type].label} Attack Debuff`,
-          summary: `Current -${cur}% leaves a ${tgt - cur}% gap versus the K${profile.keepLevel} benchmark (-${tgt}%).`,
+          title: isLopsidedHole
+            ? `Fix lopsided Enemy ${TROOP_META[type].label} Attack debuff hole`
+            : `Increase Enemy ${TROOP_META[type].label} Attack Debuff`,
+          summary: isLopsidedHole
+            ? `Your ${TROOP_META[type].label} Atk debuff (-${cur}%) lags far behind your best debuff (-${maxAtkDebuff}%). Attackers hitting with ${TROOP_META[type].label} will exploit this gap.`
+            : `Current -${cur}% leaves a ${tgt - cur}% gap versus the K${profile.keepLevel} ${threatMeta.shortLabel} benchmark (-${tgt}%).`,
           detail:
-            'Upgrade Sub-City Mayor gear along Achaemenidae → Parthian → Apollo (full 6-piece sets at once) and recruit debuff mayors like Baldwin, Mark Antony, or Hojo Ujiyasu.',
+            'In Evony, debuffs cut up to 50% of an attacker’s stats. Swap in Sub-City Mayor gear pieces or mayors targeting this troop type (e.g. Achaemenidae → Parthian → Apollo rings/weapons and debuff mayors like Baldwin, Mark Antony, or Hojo Ujiyasu).',
           metricLabel: `Enemy ${TROOP_META[type].short} Atk`,
           currentValue: `-${cur}%`,
           targetValue: `-${tgt}%`,
