@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Info, ExternalLink } from 'lucide-react';
-import { ARCHETYPE_INFO, TRUSTED_SOURCES } from '../data/metaTargets';
+import { AlertTriangle, ArrowUpRight, CheckCircle2, Info } from 'lucide-react';
+import { ARCHETYPE_INFO } from '../data/metaTargets';
 import {
   KeepProfile,
   Recommendation,
@@ -53,6 +53,8 @@ export function RecommendationsView({
     return true;
   });
 
+  // Note: Source references remain stored in src/data/metaTargets.ts (TRUSTED_SOURCES)
+  // and src/utils/recommendations.ts (sourceBasis) for developer reference.
   return (
     <div className="space-y-6">
       <div className="space-y-1">
@@ -156,11 +158,6 @@ export function RecommendationsView({
                   <h2 className="text-base font-semibold text-[#f2f5f9]">{rec.title}</h2>
                   <p className="text-sm text-[#c6cfdc] leading-relaxed">{rec.summary}</p>
                   <p className="text-xs text-[#8b96a8] leading-relaxed">{rec.detail}</p>
-                  {rec.sourceBasis && (
-                    <div className="pt-1 text-[11px] text-[#788396]">
-                      Basis: <span className="text-[#9aa5b6]">{rec.sourceBasis}</span>
-                    </div>
-                  )}
                 </div>
 
                 {rec.actionLabel && (
@@ -182,34 +179,6 @@ export function RecommendationsView({
           })}
         </div>
       )}
-
-      <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-4">
-        <div className="space-y-0.5">
-          <h2 className="font-display text-lg font-semibold text-[#f0f3f7]">
-            Trusted Evony Defense Sources
-          </h2>
-          <p className="text-xs text-[#8b96a8]">
-            Layering ratios, flat-refine scaling, Apollo/Parthian/Civ gear progression, siege range thresholds, and general pairing rules are synthesized from these established community guides and battle-report tests.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 pt-2 border-t border-[#252b36]">
-          {TRUSTED_SOURCES.map((src) => (
-            <div key={src.name} className="space-y-1">
-              <a
-                href={src.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-[#c9a24b] hover:text-[#e5c576] transition-colors"
-              >
-                <span>{src.name}</span>
-                <ExternalLink className="w-3 h-3 shrink-0" />
-              </a>
-              <p className="text-xs text-[#8b96a8] leading-relaxed">{src.focus}</p>
-            </div>
-          ))}
-        </div>
-      </section>
     </div>
   );
 }
