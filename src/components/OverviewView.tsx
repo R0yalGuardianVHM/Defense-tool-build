@@ -7,6 +7,8 @@ import {
   getMaxUnlockedTier,
   KEEP_LEVEL_OPTIONS,
   SUB_GEAR_OPTIONS,
+  THREAT_LEVEL_INFO,
+  THREAT_LEVEL_ORDER,
   TROOP_META,
   TROOP_TYPES,
 } from '../data/metaTargets';
@@ -16,6 +18,7 @@ import {
   MatchupRating,
   NavView,
   Recommendation,
+  ThreatLevel,
 } from '../types/defense';
 import {
   computeGeneralContributions,
@@ -31,6 +34,7 @@ interface OverviewViewProps {
   recommendations: Recommendation[];
   onChangeKeepLevel: (level: number) => void;
   onChangeArchetype: (archetype: DefenseArchetype) => void;
+  onChangeThreatLevel: (level: ThreatLevel) => void;
   onNavigate: (view: NavView) => void;
   onApplyRecommendation: (rec: Recommendation) => void;
 }
@@ -55,6 +59,7 @@ export function OverviewView({
   recommendations,
   onChangeKeepLevel,
   onChangeArchetype,
+  onChangeThreatLevel,
   onNavigate,
   onApplyRecommendation,
 }: OverviewViewProps) {
@@ -67,7 +72,8 @@ export function OverviewView({
     profile.troops,
     profile.keepLevel,
     profile.archetype,
-    profile.ghosting
+    profile.ghosting,
+    profile.threatLevel
   );
   const matchups = computeMatchups(profile, summary);
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
@@ -109,7 +115,7 @@ export function OverviewView({
               <span aria-hidden="true" className="text-[#566071]">
                 ·
               </span>
-              <span>{arch.tagline}</span>
+              <span>{THREAT_LEVEL_INFO[profile.threatLevel ?? 'mid_rallies'].shortLabel}</span>
             </div>
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-wide text-[#f2f5f9] text-balance">
               {profile.name}
@@ -145,6 +151,21 @@ export function OverviewView({
                 {ARCHETYPE_ORDER.map((key) => (
                   <option key={key} value={key}>
                     {ARCHETYPE_INFO[key].shortName}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-[#9aa5b6]">
+              <span>Threat Level</span>
+              <select
+                value={profile.threatLevel ?? 'mid_rallies'}
+                onChange={(e) => onChangeThreatLevel(e.target.value as ThreatLevel)}
+                className="h-10 px-3 rounded-md bg-[#0c0e12]/90 border border-[#323a48] text-sm text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+              >
+                {THREAT_LEVEL_ORDER.map((key) => (
+                  <option key={key} value={key}>
+                    {THREAT_LEVEL_INFO[key].shortLabel}
                   </option>
                 ))}
               </select>
