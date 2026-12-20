@@ -16,7 +16,8 @@ export type TroopTier =
   | 13
   | 14
   | 15
-  | 16;
+  | 16
+  | 17;
 
 export type DefenseArchetype =
   | 't1_mounted_trap'
@@ -30,6 +31,33 @@ export type DefenseArchetype =
   | 'ghosting_lean';
 
 export type SpecialtyLevel = 'none' | 'green' | 'blue' | 'purple' | 'orange' | 'gold';
+
+export type SubGearTier =
+  | 'none'
+  | 'achaemenidae'
+  | 'parthian'
+  | 'apollo'
+  | 'mixed_civ';
+
+export type WallGearSet =
+  | 'dragon_ares'
+  | 'imperial_asura'
+  | 'achaemenidae_parthian'
+  | 'apollo'
+  | 'koryo_civ'
+  | 'mixed';
+
+export interface GhostingConfig {
+  marchSize: number;
+  marchSlots: number;
+}
+
+export interface EquipmentConfig {
+  subCities: number;
+  subGearTier: SubGearTier;
+  wallGearSet: WallGearSet;
+  hasSiegeRangeCivPiece: boolean;
+}
 
 export type StatKey =
   | 'groundAtk'
@@ -117,9 +145,7 @@ export interface GeneralDef {
   ascension: AscensionTier[];
   specialties: [SpecialtyDef, SpecialtyDef, SpecialtyDef, SpecialtyDef];
   notes: string;
-  // IDs of popular or strong assistant pairings
   recommendedAssistants: string[];
-  // Direct incompatibility tags when pairing as main+assistant
   incompatibleWith?: string[];
   isAssistantSafe: boolean;
 }
@@ -138,7 +164,7 @@ export interface GeneralSlotConfig {
   ascendedStars: 0 | 1 | 2 | 3 | 4 | 5;
   specialties: [SpecialtyLevel, SpecialtyLevel, SpecialtyLevel, SpecialtyLevel];
   covenantPartnersOwned: string[];
-  covenantTierOverride: number | null; // null = auto from partners, or 0-6
+  covenantTierOverride: number | null;
   skillBookIds: [string, string, string];
 }
 
@@ -166,10 +192,12 @@ export interface KeepProfile {
   assistantGeneral: GeneralSlotConfig;
   troops: TroopMatrix;
   buffs: BuffInputs;
+  ghosting: GhostingConfig;
+  equipment: EquipmentConfig;
 }
 
 export type RecommendationSeverity = 'critical' | 'high' | 'optimize';
-export type RecommendationCategory = 'Generals' | 'Troops' | 'Buffs' | 'Debuffs';
+export type RecommendationCategory = 'Generals' | 'Gear' | 'Troops' | 'Buffs' | 'Debuffs';
 
 export interface Recommendation {
   id: string;
@@ -182,12 +210,22 @@ export interface Recommendation {
   currentValue?: string;
   targetValue?: string;
   sourceBasis?: string;
-  actionType?: 'apply_troop_layer' | 'apply_all_layers' | 'open_generals' | 'open_buffs' | 'open_troops';
+  actionType?:
+    | 'apply_troop_layer'
+    | 'apply_all_layers'
+    | 'apply_general_fix'
+    | 'open_generals'
+    | 'open_buffs'
+    | 'open_troops';
   actionLabel?: string;
   actionPayload?: {
     troopType?: TroopType;
     tier?: TroopTier;
     targetCount?: number;
+    generalRole?: 'main' | 'assistant';
+    newGeneralId?: string;
+    equipBookId?: string;
+    zeroAssistantStars?: boolean;
   };
 }
 
@@ -195,8 +233,14 @@ export interface MatchupRating {
   attackType: TroopType;
   label: string;
   status: 'Strong' | 'Moderate' | 'Vulnerable' | 'Critical';
-  score: number; // 0..100 internal bar scale only (never shown as fake AI score)
+  score: number;
   reason: string;
 }
 
-export type NavView = 'overview' | 'quicksetup' | 'generals' | 'troops' | 'buffs' | 'recommendations';
+export type NavView =
+  | 'overview'
+  | 'quicksetup'
+  | 'generals'
+  | 'troops'
+  | 'buffs'
+  | 'recommendations';
