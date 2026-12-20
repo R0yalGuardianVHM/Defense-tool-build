@@ -55,13 +55,12 @@ function parsePasteBlock(
   let structuredHits = 0;
 
   for (const line of lines) {
-    // Pattern: optional type + "T1-T10: 100k" or "t1 250m"
     const rangeMatch = line.match(
       /t\s*(\d{1,2})\s*(?:-|–|to)\s*t?\s*(\d{1,2})\s*[:=\s]+\s*([0-9.,]+\s*[kmb]?)/i
     );
     if (rangeMatch) {
-      const from = Math.max(1, Math.min(16, Number(rangeMatch[1])));
-      const to = Math.max(1, Math.min(16, Number(rangeMatch[2])));
+      const from = Math.max(1, Math.min(17, Number(rangeMatch[1])));
+      const to = Math.max(1, Math.min(17, Number(rangeMatch[2])));
       const start = Math.min(from, to);
       const end = Math.min(maxTier, Math.max(from, to));
       const count = parseCompactInput(rangeMatch[3]);
@@ -87,7 +86,6 @@ function parsePasteBlock(
     }
   }
 
-  // Fallback: plain list of numbers separated by newline / comma / spaces mapped T1..Tmax
   if (structuredHits === 0) {
     const tokens = raw
       .split(/[\n,;\t]+/)
@@ -162,11 +160,18 @@ function TroopCountCell({
             value={draft}
             aria-label="Troop count"
             onFocus={(e) => {
+              const el = e.currentTarget;
               setEditing(true);
               setDraft(value > 0 ? formatCompact(value) : '');
-              requestAnimationFrame(() => e.target.select());
+              requestAnimationFrame(() => el.select());
             }}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setDraft(next);
+              if (!next.trim().endsWith('.')) {
+                onCommit(parseCompactInput(next));
+              }
+            }}
             onBlur={() => {
               setEditing(false);
               onCommit(parseCompactInput(draft));
@@ -225,18 +230,21 @@ export function TroopsView({
   const [showLocked, setShowLocked] = useState(false);
   const [activeTool, setActiveTool] = useState<'bulk' | 'paste' | null>('bulk');
 
-  // Bulk Range Setter state
   const [bulkScope, setBulkScope] = useState<'all' | TroopType>('all');
   const [bulkFrom, setBulkFrom] = useState<number>(1);
   const [bulkTo, setBulkTo] = useState<number>(Math.min(10, maxTier));
   const [bulkAmount, setBulkAmount] = useState<string>('100k');
 
-  // Quick Paste state
   const [pasteDefaultType, setPasteDefaultType] = useState<TroopType>('mounted');
   const [pasteText, setPasteText] = useState<string>('');
 
   const targets = getMetaTroopTargets(profile.keepLevel, profile.archetype);
-  const summary = computeTroopSummary(profile.troops, profile.keepLevel, profile.archetype);
+  const summary = computeTroopSummary(
+    profile.troops,
+    profile.keepLevel,
+    profile.archetype,
+    profile.ghosting
+  );
   const visibleTiers = showLocked
     ? TROOP_TIERS
     : TROOP_TIERS.filter((t) => t <= maxTier);
@@ -316,7 +324,7 @@ export function TroopsView({
           </h1>
           <p className="text-sm text-[#9aa5b6]">
             Type shorthand like <span className="font-mono text-[#e8ecf2]">250m</span> or{' '}
-            <span className="font-mono text-[#e8ecf2]">100k</span>, use the bulk range filler, or paste counts from notes. Each cell shows how much to add to reach{' '}
+            <span className="font-mono text-[#e8ecf2]">100k</span>, use the bulk range filler, or paste counts from notes. Each cell updates live and compares against{' '}
             <span className="text-[#c9a24b]">
               K{profile.keepLevel} {ARCHETYPE_INFO[profile.archetype].shortName}
             </span>{' '}
@@ -363,7 +371,6 @@ export function TroopsView({
         </div>
       </div>
 
-      {/* Bulk Range Setter Drawer */}
       {activeTool === 'bulk' && (
         <section className="bg-[#14181f] border border-[#2c3442] rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
@@ -470,7 +477,6 @@ export function TroopsView({
         </section>
       )}
 
-      {/* Paste Counts Drawer */}
       {activeTool === 'paste' && (
         <section className="bg-[#14181f] border border-[#2c3442] rounded-lg p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
@@ -534,7 +540,6 @@ export function TroopsView({
         </section>
       )}
 
-      {/* Troop Type Totals Header Cards */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 border border-[#252b36] rounded-lg bg-[#14181f] divide-y sm:divide-y-0 sm:divide-x divide-[#252b36]">
         {TROOP_TYPES.map((type) => {
           const meta = TROOP_META[type];
@@ -564,7 +569,6 @@ export function TroopsView({
         })}
       </section>
 
-      {/* Main Editable T1-T16 Table */}
       <section className="bg-[#14181f] border border-[#252b36] rounded-lg overflow-hidden">
         <div className="px-5 py-3.5 border-b border-[#252b36] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-4 text-xs text-[#8b96a8]">
@@ -611,7 +615,7 @@ export function TroopsView({
               onChange={(e) => setShowLocked(e.target.checked)}
               className="accent-[#c9a24b] rounded"
             />
-            Show locked tiers (up to T16)
+            Show locked tiers (up to T17)
           </label>
         </div>
 
