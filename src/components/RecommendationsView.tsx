@@ -26,6 +26,7 @@ const SEVERITY_META: Record<
 const CATEGORIES: Array<'All' | RecommendationCategory> = [
   'All',
   'Generals',
+  'Gear',
   'Troops',
   'Buffs',
   'Debuffs',
@@ -63,11 +64,10 @@ export function RecommendationsView({
           <span className="text-[#c9a24b]">
             K{profile.keepLevel} {ARCHETYPE_INFO[profile.archetype].name}
           </span>
-          . Updates live as you modify generals, layers, buffs, or debuffs.
+          . Updates live as you modify generals, gear, layers, buffs, or debuffs.
         </p>
       </div>
 
-      {/* Filter Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-[#252b36]">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-[#14181f] border border-[#252b36] rounded-md">
           {(
@@ -109,7 +109,6 @@ export function RecommendationsView({
         </div>
       </div>
 
-      {/* Recommendation List */}
       {filtered.length === 0 ? (
         <div className="bg-[#14181f] border border-[#252b36] rounded-lg p-12 text-center space-y-2">
           <CheckCircle2 className="w-8 h-8 text-[#4bc08b] mx-auto" />
@@ -169,7 +168,8 @@ export function RecommendationsView({
                     onClick={() => onApplyRecommendation(rec)}
                     className={`px-4 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 self-start ${
                       rec.actionType === 'apply_troop_layer' ||
-                      rec.actionType === 'apply_all_layers'
+                      rec.actionType === 'apply_all_layers' ||
+                      rec.actionType === 'apply_general_fix'
                         ? 'bg-[#c9a24b] text-[#0c0e12] hover:bg-[#d8b460]'
                         : 'border border-[#323a48] bg-[#1b2029] text-[#e8ecf2] hover:border-[#c9a24b] hover:text-[#e9cb7e]'
                     }`}
@@ -183,14 +183,13 @@ export function RecommendationsView({
         </div>
       )}
 
-      {/* Trusted Community Sources Directory */}
       <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-4">
         <div className="space-y-0.5">
           <h2 className="font-display text-lg font-semibold text-[#f0f3f7]">
             Trusted Evony Defense Sources
           </h2>
           <p className="text-xs text-[#8b96a8]">
-            Layering ratios, flat-refine scaling, siege range thresholds, and general pairing rules are synthesized from these established community guides and battle-report tests.
+            Layering ratios, flat-refine scaling, Apollo/Parthian/Civ gear progression, siege range thresholds, and general pairing rules are synthesized from these established community guides and battle-report tests.
           </p>
         </div>
 
