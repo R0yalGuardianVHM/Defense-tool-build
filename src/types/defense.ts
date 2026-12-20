@@ -30,6 +30,8 @@ export type DefenseArchetype =
   | 'solo_trap'
   | 'ghosting_lean';
 
+export type ThreatLevel = 'solos' | 'mid_rallies' | 'whale_rallies';
+
 export type SpecialtyLevel = 'none' | 'green' | 'blue' | 'purple' | 'orange' | 'gold';
 
 export type SubGearTier =
@@ -187,6 +189,7 @@ export interface KeepProfile {
   name: string;
   keepLevel: number;
   archetype: DefenseArchetype;
+  threatLevel: ThreatLevel;
   updatedAt: string;
   mainGeneral: GeneralSlotConfig;
   assistantGeneral: GeneralSlotConfig;
