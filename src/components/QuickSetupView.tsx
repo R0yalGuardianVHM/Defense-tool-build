@@ -4,21 +4,27 @@ import {
   createEmptyTroops,
   getMaxUnlockedTier,
   getMetaTroopTargets,
+  SUB_GEAR_OPTIONS,
   TROOP_META,
   TROOP_TIERS,
   TROOP_TYPES,
+  WALL_GEAR_OPTIONS,
 } from '../data/metaTargets';
 import { DefenseStylePicker } from './DefenseStylePicker';
 import {
   BuffInputs,
   DefenseArchetype,
+  EquipmentConfig,
+  GhostingConfig,
   KeepProfile,
   NavView,
   Recommendation,
+  SubGearTier,
   TroopMatrix,
   TroopStatSet,
   TroopTier,
   TroopType,
+  WallGearSet,
 } from '../types/defense';
 import {
   computeTroopSummary,
@@ -41,6 +47,8 @@ interface QuickSetupViewProps {
     stat: keyof TroopStatSet,
     value: number
   ) => void;
+  onUpdateGhosting: (patch: Partial<GhostingConfig>) => void;
+  onUpdateEquipment: (patch: Partial<EquipmentConfig>) => void;
   onClearBuffs: () => void;
   onNavigate: (view: NavView) => void;
   onApplyRecommendation: (rec: Recommendation) => void;
@@ -73,11 +81,18 @@ function ShorthandInput({
       aria-label={label}
       placeholder={placeholder}
       onFocus={(e) => {
+        const el = e.currentTarget;
         setFocused(true);
         setDraft(value > 0 ? formatCompact(value) : '');
-        e.currentTarget.select();
+        requestAnimationFrame(() => el.select());
       }}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        if (!next.trim().endsWith('.')) {
+          onCommit(parseCompactInput(next));
+        }
+      }}
       onBlur={() => {
         setFocused(false);
         onCommit(parseCompactInput(draft));
@@ -110,6 +125,8 @@ export function QuickSetupView({
   onReplaceTroops,
   onUpdateTroop,
   onUpdateBuff,
+  onUpdateGhosting,
+  onUpdateEquipment,
   onClearBuffs,
   onNavigate,
   onApplyRecommendation,
@@ -119,8 +136,13 @@ export function QuickSetupView({
 
   const maxTier = getMaxUnlockedTier(profile.keepLevel);
   const targets = getMetaTroopTargets(profile.keepLevel, profile.archetype);
-  const summary = computeTroopSummary(profile.troops, profile.keepLevel, profile.archetype);
-  const highTiers = ([11, 12, 13, 14, 15, 16] as TroopTier[]).filter((t) => t <= maxTier);
+  const summary = computeTroopSummary(
+    profile.troops,
+    profile.keepLevel,
+    profile.archetype,
+    profile.ghosting
+  );
+  const highTiers = ([11, 12, 13, 14, 15, 16, 17] as TroopTier[]).filter((t) => t <= maxTier);
 
   const applyUniformLowLayers = (amountStr: string) => {
     const amount = parseCompactInput(amountStr);
@@ -133,7 +155,6 @@ export function QuickSetupView({
     for (const type of TROOP_TYPES) {
       for (const tier of TROOP_TIERS) {
         if (tier > maxTier || tier > 10) continue;
-        // Preserve T1 Mounted and T1 Ground walls when setting filler layers
         if (tier === 1 && (type === 'mounted' || type === 'ground')) {
           if (next[type][1] < amount) next[type][1] = amount;
           continue;
@@ -166,7 +187,7 @@ export function QuickSetupView({
             Enter My Keep
           </h1>
           <p className="text-sm text-[#9aa5b6]">
-            Quickly plug in what is currently inside your keep, your in-city battle report buffs, and your basic enemy debuffs. Recommendations update live on the right.
+            Plug in what is currently inside your keep, your in-city battle report buffs, debuffs, ghosting capacity, and gear tier. Recommendations update live on the right.
           </p>
         </div>
 
@@ -188,7 +209,6 @@ export function QuickSetupView({
       />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left: Guided 3-Step Input Form */}
         <div className="xl:col-span-8 space-y-6">
           {/* Step 1: Troop Layers */}
           <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-6">
@@ -211,7 +231,6 @@ export function QuickSetupView({
               </button>
             </div>
 
-            {/* T1 Walls */}
             <div className="pt-4 border-t border-[#252b36] space-y-3">
               <div className="text-xs font-medium text-[#b4bece]">
                 Frontline T1 Meat Shield
@@ -239,7 +258,6 @@ export function QuickSetupView({
               </div>
             </div>
 
-            {/* One-Click Filler Layers (T1-T10) */}
             <div className="pt-4 border-t border-[#252b36] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-medium text-[#b4bece]">
@@ -279,7 +297,6 @@ export function QuickSetupView({
               </div>
             </div>
 
-            {/* High-Tier Core Counts */}
             <div className="pt-4 border-t border-[#252b36] space-y-3">
               <div className="text-xs font-medium text-[#b4bece]">
                 High-Tier Troops (T11–T{maxTier})
@@ -349,26 +366,30 @@ export function QuickSetupView({
                           {TROOP_META[type].label}
                         </span>
                       </td>
-                      {(['atk', 'def', 'hp'] as const).map((stat) => (
-                        <td key={stat} className="py-2 px-1.5 min-w-[104px]">
-                          <input
-                            type="number"
-                            min={0}
-                            value={profile.buffs.inCity[type][stat]}
-                            aria-label={`In-city ${TROOP_META[type].label} ${stat}`}
-                            onFocus={(e) => e.currentTarget.select()}
-                            onChange={(e) =>
-                              onUpdateBuff(
-                                'inCity',
-                                type,
-                                stat,
-                                Math.max(0, Number(e.target.value) || 0)
-                              )
-                            }
-                            className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
-                          />
-                        </td>
-                      ))}
+                      {(['atk', 'def', 'hp'] as const).map((stat) => {
+                        const val = profile.buffs.inCity[type][stat];
+                        return (
+                          <td key={stat} className="py-2 px-1.5 min-w-[104px]">
+                            <input
+                              type="number"
+                              min={0}
+                              value={val === 0 ? '' : val}
+                              placeholder="0"
+                              aria-label={`In-city ${TROOP_META[type].label} ${stat}`}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onChange={(e) =>
+                                onUpdateBuff(
+                                  'inCity',
+                                  type,
+                                  stat,
+                                  Math.max(0, Number(e.target.value) || 0)
+                                )
+                              }
+                              className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                            />
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -376,7 +397,7 @@ export function QuickSetupView({
             </div>
           </section>
 
-          {/* Step 3: Basic Debuffs & Flat Mounted Refines */}
+          {/* Step 3: Basic Debuffs & Flat Refines */}
           <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -396,52 +417,60 @@ export function QuickSetupView({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {TROOP_TYPES.map((type) => (
-                <div key={type} className="space-y-1.5">
-                  <label className="text-xs text-[#b4bece] block">
-                    Enemy {TROOP_META[type].label} Atk (-%)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={profile.buffs.enemyDebuff[type].atk}
-                    onFocus={(e) => e.currentTarget.select()}
-                    onChange={(e) =>
-                      onUpdateBuff(
-                        'enemyDebuff',
-                        type,
-                        'atk',
-                        Math.max(0, Number(e.target.value) || 0)
-                      )
-                    }
-                    className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
-                  />
-                  {showFullDebuffs && (
-                    <div className="grid grid-cols-2 gap-1.5 pt-1">
-                      {(['def', 'hp'] as const).map((stat) => (
-                        <label key={stat} className="space-y-0.5 text-[11px] text-[#788396]">
-                          <span className="uppercase">{stat} -%</span>
-                          <input
-                            type="number"
-                            min={0}
-                            value={profile.buffs.enemyDebuff[type][stat]}
-                            onFocus={(e) => e.currentTarget.select()}
-                            onChange={(e) =>
-                              onUpdateBuff(
-                                'enemyDebuff',
-                                type,
-                                stat,
-                                Math.max(0, Number(e.target.value) || 0)
-                              )
-                            }
-                            className="w-full h-8 px-2 rounded-md bg-[#11151b] border border-[#2c3442] text-right font-mono text-xs text-[#e8ecf2] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
-                          />
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
+              {TROOP_TYPES.map((type) => {
+                const atkVal = profile.buffs.enemyDebuff[type].atk;
+                return (
+                  <div key={type} className="space-y-1.5">
+                    <label className="text-xs text-[#b4bece] block">
+                      Enemy {TROOP_META[type].label} Atk (-%)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={atkVal === 0 ? '' : atkVal}
+                      placeholder="0"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onChange={(e) =>
+                        onUpdateBuff(
+                          'enemyDebuff',
+                          type,
+                          'atk',
+                          Math.max(0, Number(e.target.value) || 0)
+                        )
+                      }
+                      className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                    />
+                    {showFullDebuffs && (
+                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        {(['def', 'hp'] as const).map((stat) => {
+                          const subVal = profile.buffs.enemyDebuff[type][stat];
+                          return (
+                            <label key={stat} className="space-y-0.5 text-[11px] text-[#788396]">
+                              <span className="uppercase">{stat} -%</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={subVal === 0 ? '' : subVal}
+                                placeholder="0"
+                                onFocus={(e) => e.currentTarget.select()}
+                                onChange={(e) =>
+                                  onUpdateBuff(
+                                    'enemyDebuff',
+                                    type,
+                                    stat,
+                                    Math.max(0, Number(e.target.value) || 0)
+                                  )
+                                }
+                                className="w-full h-8 px-2 rounded-md bg-[#11151b] border border-[#2c3442] text-right font-mono text-xs text-[#e8ecf2] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             <div className="pt-4 border-t border-[#252b36] space-y-3">
@@ -454,29 +483,108 @@ export function QuickSetupView({
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {(['atk', 'def', 'hp'] as const).map((stat) => (
-                  <label key={stat} className="space-y-1 text-xs text-[#8b96a8]">
-                    <span>
-                      {flatTroopLabel} Flat {stat === 'atk' ? 'Attack' : stat === 'def' ? 'Defense' : 'HP'}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={profile.buffs.flatRefines[flatTroopType][stat]}
-                      onFocus={(e) => e.currentTarget.select()}
-                      onChange={(e) =>
-                        onUpdateBuff(
-                          'flatRefines',
-                          flatTroopType,
-                          stat,
-                          Math.max(0, Number(e.target.value) || 0)
-                        )
-                      }
-                      className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
-                    />
-                  </label>
-                ))}
+                {(['atk', 'def', 'hp'] as const).map((stat) => {
+                  const flatVal = profile.buffs.flatRefines[flatTroopType][stat];
+                  return (
+                    <label key={stat} className="space-y-1 text-xs text-[#8b96a8]">
+                      <span>
+                        {flatTroopLabel} Flat {stat === 'atk' ? 'Attack' : stat === 'def' ? 'Defense' : 'HP'}
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={flatVal === 0 ? '' : flatVal}
+                        placeholder="0"
+                        onFocus={(e) => e.currentTarget.select()}
+                        onChange={(e) =>
+                          onUpdateBuff(
+                            'flatRefines',
+                            flatTroopType,
+                            stat,
+                            Math.max(0, Number(e.target.value) || 0)
+                          )
+                        }
+                        className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                      />
+                    </label>
+                  );
+                })}
               </div>
+            </div>
+          </section>
+
+          {/* Step 4: Ghosting Capacity & Gear Tier */}
+          <section className="bg-[#14181f] border border-[#252b36] rounded-lg p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-[#f0f3f7]">
+                  4. Ghosting Capacity & Gear Tier
+                </h2>
+                <p className="text-xs text-[#8b96a8]">
+                  Used for exact Ghost-Ready limits and T12–T{maxTier} cavalry exposure warnings.
+                </p>
+              </div>
+              <span className="font-mono text-xs text-[#c9a24b] tabular-nums">
+                Total Ghost Cap: {formatCompact(summary.ghostCapacity)}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <label className="space-y-1 text-xs text-[#b4bece]">
+                <span>Rally Spot March Size</span>
+                <ShorthandInput
+                  value={profile.ghosting.marchSize}
+                  label="Rally Spot March Size"
+                  onCommit={(val) => onUpdateGhosting({ marchSize: Math.max(100_000, val) })}
+                  placeholder="e.g. 2.8m"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs text-[#b4bece]">
+                <span>March Slots (5 or 6)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={profile.ghosting.marchSlots}
+                  onChange={(e) =>
+                    onUpdateGhosting({
+                      marchSlots: Math.max(1, Math.min(8, Number(e.target.value) || 5)),
+                    })
+                  }
+                  className="w-full h-9 px-3 rounded-md bg-[#1b2029] border border-[#323a48] text-right font-mono text-sm text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                />
+              </label>
+
+              <label className="space-y-1 text-xs text-[#b4bece]">
+                <span>Sub-City Gear</span>
+                <select
+                  value={profile.equipment.subGearTier}
+                  onChange={(e) => onUpdateEquipment({ subGearTier: e.target.value as SubGearTier })}
+                  className="w-full h-9 px-2.5 rounded-md bg-[#1b2029] border border-[#323a48] text-xs text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                >
+                  {(Object.keys(SUB_GEAR_OPTIONS) as SubGearTier[]).map((k) => (
+                    <option key={k} value={k}>
+                      {SUB_GEAR_OPTIONS[k].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1 text-xs text-[#b4bece]">
+                <span>Wall Gear Set</span>
+                <select
+                  value={profile.equipment.wallGearSet}
+                  onChange={(e) => onUpdateEquipment({ wallGearSet: e.target.value as WallGearSet })}
+                  className="w-full h-9 px-2.5 rounded-md bg-[#1b2029] border border-[#323a48] text-xs text-[#f0f3f7] focus:outline-none focus:ring-2 focus:ring-[#c9a24b]"
+                >
+                  {(Object.keys(WALL_GEAR_OPTIONS) as WallGearSet[]).map((k) => (
+                    <option key={k} value={k}>
+                      {WALL_GEAR_OPTIONS[k].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           </section>
         </div>
@@ -540,7 +648,8 @@ export function QuickSetupView({
                   <p className="text-xs text-[#8b96a8] leading-relaxed">{rec.summary}</p>
                   {rec.actionLabel &&
                     (rec.actionType === 'apply_troop_layer' ||
-                      rec.actionType === 'apply_all_layers') && (
+                      rec.actionType === 'apply_all_layers' ||
+                      rec.actionType === 'apply_general_fix') && (
                       <button
                         onClick={() => onApplyRecommendation(rec)}
                         className="mt-1 px-2.5 py-1 text-[11px] font-semibold rounded-sm bg-[#c9a24b]/15 text-[#e9cb7e] border border-[#c9a24b]/40 hover:bg-[#c9a24b] hover:text-[#0c0e12] transition-colors"
