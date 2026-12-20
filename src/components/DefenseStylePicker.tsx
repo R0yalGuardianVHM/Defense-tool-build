@@ -5,14 +5,18 @@ import {
   ARCHETYPE_ORDER,
   getMaxUnlockedTier,
   KEEP_LEVEL_OPTIONS,
+  THREAT_LEVEL_INFO,
+  THREAT_LEVEL_ORDER,
 } from '../data/metaTargets';
-import { DefenseArchetype } from '../types/defense';
+import { DefenseArchetype, ThreatLevel } from '../types/defense';
 
 interface DefenseStylePickerProps {
   keepLevel: number;
   archetype: DefenseArchetype;
+  threatLevel: ThreatLevel;
   onChangeKeepLevel: (level: number) => void;
   onChangeArchetype: (archetype: DefenseArchetype) => void;
+  onChangeThreatLevel: (level: ThreatLevel) => void;
   onApplyStyleTargets?: () => void;
 }
 
@@ -21,8 +25,10 @@ type CategoryFilter = 'All' | 'T1 Traps' | 'High-Tier Walls' | 'Lean / Ghost';
 export function DefenseStylePicker({
   keepLevel,
   archetype,
+  threatLevel,
   onChangeKeepLevel,
   onChangeArchetype,
+  onChangeThreatLevel,
   onApplyStyleTargets,
 }: DefenseStylePickerProps) {
   const [filter, setFilter] = useState<CategoryFilter>('All');
@@ -38,10 +44,10 @@ export function DefenseStylePicker({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-5 border-b border-[#252b36]">
         <div className="space-y-1 max-w-2xl">
           <h2 className="font-display text-xl font-bold text-[#f2f5f9]">
-            Keep Level & Defense Style
+            Keep Level, Threat Level & Defense Style
           </h2>
           <p className="text-xs text-[#9aa5b6] leading-relaxed">
-            Pick your current Keep Level first, then choose the defense style you are building toward. Recommendations, troop targets, buff benchmarks, and refine guidance automatically adapt to your choice.
+            Pick your Keep Level and what kind of hits you want to stop. Troop targets, buff benchmarks, and recommendations adjust automatically.
           </p>
         </div>
 
@@ -69,6 +75,34 @@ export function DefenseStylePicker({
               Load Style Targets
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Target Threat Level Selector */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-[#b4bece]">Target Threat Level</span>
+          <span className="text-[#8b96a8]">{THREAT_LEVEL_INFO[threatLevel].description}</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {THREAT_LEVEL_ORDER.map((id) => {
+            const info = THREAT_LEVEL_INFO[id];
+            const active = threatLevel === id;
+            return (
+              <button
+                key={id}
+                onClick={() => onChangeThreatLevel(id)}
+                className={`px-3.5 py-2.5 rounded-md border text-left transition-colors ${
+                  active
+                    ? 'border-[#c9a24b]/70 bg-[#c9a24b]/14 text-[#f0d386]'
+                    : 'border-[#252b36] bg-[#11151b] text-[#9aa5b6] hover:text-[#eef2f6] hover:border-[#3c4657]'
+                }`}
+              >
+                <div className="text-xs font-semibold">{info.label}</div>
+                <div className="text-[11px] opacity-80 truncate">{info.shortLabel} benchmark</div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
