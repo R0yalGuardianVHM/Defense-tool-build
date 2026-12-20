@@ -167,7 +167,11 @@ export function BuffsView({
   onClearBuffs,
 }: BuffsViewProps) {
   const [debuffMode, setDebuffMode] = useState<'basic' | 'full'>('basic');
-  const targets = getMetaBuffTargets(profile.keepLevel, profile.archetype);
+  const targets = getMetaBuffTargets(
+    profile.keepLevel,
+    profile.archetype,
+    profile.threatLevel
+  );
   const arch = ARCHETYPE_INFO[profile.archetype];
   const flatTroopType: TroopType =
     profile.archetype === 't1_ground_trap' || profile.archetype === 'ground_heavy_keep'
